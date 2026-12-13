@@ -1,0 +1,26 @@
+from poputka.application.ports import WorkFactory
+from poputka.domain.orders import State, utcnow
+
+
+async def warn_conflicts(work_factory: WorkFactory, owner_id: int) -> None:
+    now = utcnow()
+    async with work_factory() as work:
+        orders = await work.orders()
+        active = [item for item in orders if item.state in {State.ARRIVED, State.IN_PROGRESS}]
+        for current in active:
+            for future in orders:
+                if future.id == current.id or not future.preorder or future.state != State.ACCEPTED:
+                    continue
+                minutes = (future.planned_start - now).total_seconds() / 60
+                if now >= current.planned_end and minutes <= 30:
+                    key = f"conflict:{current.id}:{future.id}"
+                    if not await work.seen(key):
+                        await work.event(
+                            key, "SLOT_WARNING", None, current.id, {"preorder_id": future.id}
+                        )
+                        await work.notify(
+                            key,
+                            owner_id,
+                            f"Поездка {current.id} затянулась. Возможен конфликт "
+                            f"с предзаказом {future.id}: {future.planned_start.isoformat()}",
+                        )

@@ -1,0 +1,91 @@
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+
+from poputka.adapters.vk.setup import Dialog
+from poputka.application.order_service import NewOrder
+from poputka.domain.geo import Coordinates
+
+PROMPTS = [
+    "Точка подачи: укажите адрес или отправьте геопозицию VK.",
+    "Точка назначения: укажите адрес или отправьте геопозицию VK.",
+    "Телефон пассажира с кодом страны (для журнала заказов):",
+    "Дополнительные требования к перевозке (дети, кресла, доступность) или «Нет». "
+    "Укажите только необходимое для поездки:",
+    "Время предзаказа: ГГГГ-ММ-ДД ЧЧ:ММ (местное время перевозчика):",
+]
+
+
+def parse_local_datetime(text: str, timezone: str) -> datetime:
+    try:
+        local = datetime.strptime(text.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(timezone))
+    except ValueError:
+        raise ValueError("Формат времени: ГГГГ-ММ-ДД ЧЧ:ММ") from None
+    if local.astimezone(UTC).astimezone(ZoneInfo(timezone)).replace(tzinfo=None) != local.replace(
+        tzinfo=None
+    ):
+        raise ValueError("Это местное время не существует из-за смены часового пояса")
+    if local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset():
+        raise ValueError(
+            "Это местное время неоднозначно из-за перевода часов; выберите другое время"
+        )
+    return local.astimezone(UTC)
+
+
+def price_to_kopecks(text: str) -> int:
+    try:
+        value = Decimal(text.replace(",", "."))
+        if not value.is_finite() or not 0 < value <= 1_000_000 or value * 100 != int(value * 100):
+            raise ValueError("Укажите цену в рублях, не более двух знаков после запятой")
+        return int(value * 100)
+    except InvalidOperation:
+        raise ValueError("Укажите цену числом в рублях") from None
+
+
+def collect_order(dialog: Dialog, text: str, geo: Coordinates | None, timezone: str) -> bool:
+    if dialog.step < 2:
+        name = "pickup" if dialog.step == 0 else "destination"
+        value = dialog.data.setdefault(name, {})
+        if geo is not None:
+            value["coordinates"] = geo
+            value["needs_address"] = True
+            return False
+        if not text.strip() or len(text) > 500:
+            raise ValueError("Укажите адрес до 500 символов")
+        value["address"] = text.strip()
+        value["needs_address"] = False
+    elif dialog.step == 2:
+        import re
+
+        if not re.fullmatch(r"\+?\d{10,15}", text.strip()):
+            raise ValueError("Укажите телефон с кодом страны")
+        dialog.data["phone"] = text.strip()
+    elif dialog.step == 3:
+        if not text.strip() or len(text) > 1000:
+            raise ValueError("Требования: до 1000 символов, либо «Нет»")
+        dialog.data["requirements"] = text.strip()
+    else:
+        dialog.data["scheduled_at"] = parse_local_datetime(text, timezone)
+    dialog.step += 1
+    return dialog.step >= (5 if dialog.data.get("preorder") else 4)
+
+
+def order_prompt(dialog: Dialog) -> str:
+    if dialog.step < 2:
+        name = "pickup" if dialog.step == 0 else "destination"
+        if dialog.data.get(name, {}).get("needs_address"):
+            return "Геопозиция получена. Укажите адрес этой точки для обязательного журнала:"
+    return PROMPTS[dialog.step]
+
+
+def new_order(dialog: Dialog) -> NewOrder:
+    data = dialog.data
+    return NewOrder(
+        pickup_address=data["pickup"]["address"],
+        destination_address=data["destination"]["address"],
+        phone=data["phone"],
+        requirements=data["requirements"],
+        pickup=data["pickup"].get("coordinates"),
+        destination=data["destination"].get("coordinates"),
+        scheduled_at=data.get("scheduled_at"),
+    )

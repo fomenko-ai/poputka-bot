@@ -1,0 +1,27 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        entry: uv run --no-sync ruff check .
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: ruff-format
+        name: Ruff format check
+        entry: uv run --no-sync ruff format --check .
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: ty
+        name: ty type check
+        entry: uv run --no-sync ty check
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: shellcheck
+        name: ShellCheck
+        entry: uv run --no-sync shellcheck scripts/ci.sh
+        language: system
+        pass_filenames: false
+        always_run: true

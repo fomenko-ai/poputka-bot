@@ -1,0 +1,340 @@
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from poputka.application.ports import WorkFactory, WorkPort
+from poputka.application.pricing_service import money
+from poputka.application.settings_service import require_setup
+from poputka.domain.carrier import Availability, Carrier
+from poputka.domain.documents import DocumentLinks
+from poputka.domain.geo import Coordinates, in_service_area
+from poputka.domain.orders import CLOSED, CONFIRMED, Order, State, overlaps, utcnow, valid_slot
+from poputka.domain.users import Actor, Role
+
+
+@dataclass(frozen=True)
+class NewOrder:
+    pickup_address: str
+    destination_address: str
+    phone: str
+    requirements: str = "Нет"
+    pickup: Coordinates | None = None
+    destination: Coordinates | None = None
+    scheduled_at: datetime | None = None
+
+    def validate(self) -> None:
+        for value in (self.pickup_address, self.destination_address):
+            if not value.strip() or len(value) > 500:
+                raise ValueError("Для журнала укажите адрес каждой точки (до 500 символов)")
+        if not re.fullmatch(r"\+?\d{10,15}", self.phone):
+            raise ValueError("Укажите телефон с кодом страны")
+        if not self.requirements.strip() or len(self.requirements) > 1000:
+            raise ValueError("Требования: до 1000 символов, либо «Нет»")
+        if self.scheduled_at is not None and self.scheduled_at.tzinfo is None:
+            raise ValueError("Укажите часовой пояс предзаказа")
+
+
+class OrderService:
+    def __init__(
+        self,
+        work: WorkFactory,
+        owner_id: int,
+        timezone: str,
+        documents: DocumentLinks,
+        offer_minutes: int = 15,
+    ) -> None:
+        self.work, self.owner_id = work, owner_id
+        self.timezone, self.offer_minutes = timezone, offer_minutes
+        self.documents = documents
+
+    async def _notify(self, work: WorkPort, order: Order, key: str, text: str) -> None:
+        passenger = await work.platform_id(order.passenger_id)
+        for recipient in {passenger, self.owner_id}:
+            await work.notify(f"{key}:{recipient}", recipient, f"Заказ {order.id}\n{text}")
+
+    async def create(self, actor: Actor, draft: NewOrder, key: str) -> Order:
+        actor.require_private()
+        if actor.role == Role.OWNER:
+            raise ValueError("Оформите заказ с аккаунта пассажира")
+        draft.validate()
+        now = utcnow()
+        start = draft.scheduled_at or now
+        if start < now and draft.scheduled_at is not None:
+            raise ValueError("Предзаказ должен быть на будущее время")
+        async with self.work() as work:
+            if await work.seen(key):
+                for order in await work.orders(actor.user_id):
+                    events = await work.events(order.id)
+                    if any(item["data"].get("creation_key") == key for item in events):
+                        return order
+                raise ValueError("Действие уже выполнено")
+            profile = await require_setup(work, self.documents)
+            status = await work.setting("availability", {"value": Availability.OFFLINE})
+            if draft.scheduled_at is None and status["value"] != Availability.AVAILABLE:
+                raise ValueError("Водитель сейчас недоступен. Можно оформить предзаказ")
+            if not Carrier(**profile["carrier"]).working_at(start, self.timezone):
+                raise ValueError("Время подачи находится вне рабочего графика перевозчика")
+            if draft.pickup:
+                area = profile["area"]
+                if not in_service_area(
+                    draft.pickup,
+                    Coordinates(area["latitude"], area["longitude"]),
+                    area["radius_km"],
+                ):
+                    raise ValueError("Точка подачи вне зоны обслуживания")
+            existing = await work.orders(actor.user_id)
+            if sum(State(item.state) not in CLOSED for item in existing) >= 5:
+                raise ValueError("У вас уже пять открытых заказов")
+            slot = profile["slot_minutes"]
+            order = Order(
+                id=str(uuid4()),
+                passenger_id=actor.user_id,
+                pickup_address=draft.pickup_address.strip(),
+                destination_address=draft.destination_address.strip(),
+                passenger_phone=draft.phone,
+                requirements=draft.requirements.strip(),
+                created_at=now,
+                planned_start=start,
+                planned_end=start + timedelta(minutes=slot),
+                slot_minutes=slot,
+                preorder=draft.scheduled_at is not None,
+                pickup_lat=draft.pickup.latitude if draft.pickup else None,
+                pickup_lon=draft.pickup.longitude if draft.pickup else None,
+                destination_lat=draft.destination.latitude if draft.destination else None,
+                destination_lon=draft.destination.longitude if draft.destination else None,
+            )
+            await work.save_order(order)
+            await work.event(key, "REGISTERED", actor.user_id, order.id, {"creation_key": key})
+            await self._notify(
+                work,
+                order,
+                key,
+                f"Заявка зарегистрирована. {order.pickup_address} → {order.destination_address}.\n"
+                f"Подача: {start.isoformat()}. Откройте заказ: /order {order.id}",
+            )
+            return order
+
+    async def get(self, actor: Actor, order_id: str) -> Order:
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            order.authorize(actor)
+            return order
+
+    async def list_orders(self, actor: Actor) -> list[Order]:
+        actor.require_private()
+        async with self.work() as work:
+            return await work.orders(None if actor.role == Role.OWNER else actor.user_id)
+
+    async def propose(
+        self,
+        actor: Actor,
+        order_id: str,
+        price: int,
+        reason: str,
+        key: str,
+        slot_minutes: int | None = None,
+    ) -> None:
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            order.authorize(actor)
+            if await work.seen(key):
+                return
+            if slot_minutes is not None:
+                actor.require_owner()
+                valid_slot(slot_minutes)
+                if order.state not in {State.PENDING, State.NEGOTIATING}:
+                    raise ValueError("Слот подтверждённого заказа изменять нельзя")
+                order.slot_minutes = slot_minutes
+                order.planned_end = order.planned_start + timedelta(minutes=slot_minutes)
+            order.propose(actor, price, reason, utcnow(), self.offer_minutes)
+            await work.save_order(order)
+            # Do not archive unconfirmed price negotiations in the order journal.
+            await work.event(
+                key, "OFFER_UPDATED", actor.user_id, order.id, {"version": order.offer_version}
+            )
+            await self._notify(
+                work,
+                order,
+                key,
+                f"Предложена цена {money(price)}. Причина: {reason or 'первичное согласование'}.\n"
+                f"План подачи: {order.planned_start.isoformat()}; слот {order.slot_minutes} мин.\n"
+                f"Действует прежняя цена: {money(order.agreed_price)}.\n"
+                f"Подтвердить: /accept {order.id} {order.offer_version}\n"
+                f"Отказаться от предложения: /decline {order.id} {order.offer_version}",
+            )
+
+    async def accept(self, actor: Actor, order_id: str, version: int, key: str) -> None:
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            order.authorize(actor)
+            if await work.seen(key):
+                return
+            was_confirmed = order.agreed_price is not None
+            now = utcnow()
+            change = order.accept_offer(actor, version, now)
+            if not was_confirmed:
+                profile = await require_setup(work, self.documents)
+                if order.preorder and order.planned_start < now:
+                    raise ValueError("Время предзаказа уже прошло; оформите новую заявку")
+                if not order.preorder:
+                    order.planned_start = max(order.planned_start, now)
+                    order.planned_end = order.planned_start + timedelta(minutes=order.slot_minutes)
+                if not Carrier(**profile["carrier"]).working_at(order.planned_start, self.timezone):
+                    raise ValueError("Время подачи находится вне рабочего графика")
+                order.carrier_snapshot = json.dumps(
+                    {"carrier": profile["carrier"], "vehicle": profile["vehicle"]},
+                    ensure_ascii=False,
+                )
+                for other in await work.orders():
+                    if other.id == order.id or other.state not in CONFIRMED:
+                        continue
+                    if overlaps(order, other) or (not order.preorder and not other.preorder):
+                        raise ValueError("Время занято подтверждённым заказом")
+                if not order.preorder:
+                    status = await work.setting("availability", {"value": Availability.OFFLINE})
+                    if status["value"] != Availability.AVAILABLE:
+                        raise ValueError("Водитель сейчас не на линии")
+                    await work.set_setting("availability", {"value": Availability.BUSY})
+            await work.save_order(order)
+            await work.event(key, "PRICE_AGREED", actor.user_id, order.id, change)
+            await self._notify(
+                work,
+                order,
+                key,
+                f"Цена согласована: {money(order.agreed_price)}. Статус: {order.state}.\n"
+                f"Планируемая подача: {order.planned_start.isoformat()}. "
+                f"Перевозчик: {json.loads(order.carrier_snapshot)['carrier']['name']}. "
+                "Дополнительные требования приняты к исполнению: "
+                f"{order.requirements or 'не указаны'}. "
+                "Изменение условий может повлиять на цену только после нового согласования.",
+            )
+
+    async def arrival_plan(
+        self, actor: Actor, order_id: str, planned_at: datetime, key: str
+    ) -> None:
+        actor.require_owner()
+        if planned_at.tzinfo is None or planned_at <= utcnow():
+            raise ValueError("Укажите будущее время подачи с часовым поясом")
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            if await work.seen(key):
+                return
+            if order.state not in {State.PENDING, State.NEGOTIATING}:
+                raise ValueError("План подачи задаётся до подтверждения заказа")
+            profile = await require_setup(work, self.documents)
+            if not Carrier(**profile["carrier"]).working_at(planned_at, self.timezone):
+                raise ValueError("Время подачи находится вне рабочего графика")
+            order.planned_start = planned_at
+            order.planned_end = planned_at + timedelta(minutes=order.slot_minutes)
+            order.offer_version += 1
+            order.clear_offer()
+            await work.save_order(order)
+            await work.event(
+                key,
+                "ARRIVAL_PLAN_UPDATED",
+                actor.user_id,
+                order.id,
+                {"planned_at": planned_at.isoformat()},
+            )
+            await self._notify(
+                work,
+                order,
+                key,
+                f"Предложено время подачи {planned_at.isoformat()}. "
+                "Для подтверждения условий требуется новое предложение цены.",
+            )
+
+    async def decline(self, actor: Actor, order_id: str, version: int, key: str) -> None:
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            order.authorize(actor)
+            if await work.seen(key):
+                return
+            if order.offer_version != version or order.proposed_price is None:
+                raise ValueError("Предложение устарело")
+            if order.proposed_by == actor.user_id:
+                raise ValueError("Отказаться может другая сторона")
+            order.clear_offer()
+            await work.save_order(order)
+            await work.event(key, "OFFER_DECLINED", actor.user_id, order.id, {"version": version})
+            await self._notify(
+                work,
+                order,
+                key,
+                f"Предложение отклонено. Действует цена {money(order.agreed_price)}",
+            )
+
+    async def transition(self, actor: Actor, order_id: str, target: State, key: str) -> None:
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            order.authorize(actor)
+            if target != State.CANCELLED:
+                actor.require_owner()
+            if target not in {
+                State.ARRIVED,
+                State.IN_PROGRESS,
+                State.COMPLETED,
+                State.CANCELLED,
+                State.REJECTED,
+                State.EXPIRED,
+            }:
+                raise ValueError("Для подтверждения используйте согласование цены")
+            if await work.seen(key):
+                return
+            if target in {State.ARRIVED, State.IN_PROGRESS}:
+                for other in await work.orders():
+                    if other.id != order.id and other.state in {State.ARRIVED, State.IN_PROGRESS}:
+                        raise ValueError("Уже выполняется другая поездка")
+                await work.set_setting("availability", {"value": Availability.BUSY})
+            now = utcnow()
+            order.transition(target, now)
+            await work.save_order(order)
+            if target in CLOSED:
+                others = [item for item in await work.orders() if item.id != order.id]
+                if not any(
+                    item.state in {State.ARRIVED, State.IN_PROGRESS}
+                    or (item.state == State.ACCEPTED and not item.preorder)
+                    for item in others
+                ):
+                    status = await work.setting("availability", {"value": Availability.OFFLINE})
+                    if status["value"] == Availability.BUSY:
+                        await work.set_setting("availability", {"value": Availability.AVAILABLE})
+            await work.event(key, "STATUS_CHANGED", actor.user_id, order.id, {"state": target})
+            info = f"Статус: {target}. Цена: {money(order.agreed_price)}."
+            if target == State.ARRIVED:
+                snapshot = json.loads(order.carrier_snapshot)
+                carrier, vehicle = snapshot["carrier"], snapshot["vehicle"]
+                info += (
+                    f"\nАвтомобиль: {vehicle['brand']} {vehicle['model']}, {vehicle['color']}, "
+                    f"{vehicle['plate']}. Водитель: {carrier['driver_name']}, {carrier['phone']}."
+                    f"\nМесто: {order.pickup_address}. Прибытие: {now.isoformat()}"
+                )
+            await self._notify(work, order, key, info)
+
+    async def legal_hold(
+        self, actor: Actor, order_id: str, hold: bool, reason: str, key: str
+    ) -> None:
+        actor.require_owner()
+        if not reason.strip() or len(reason) > 500:
+            raise ValueError("Укажите основание (до 500 символов)")
+        async with self.work() as work:
+            if await work.seen(key):
+                return
+            order = await work.get_order(order_id)
+            order.legal_hold = hold
+            await work.save_order(order)
+            await work.event(
+                key, "LEGAL_HOLD_CHANGED", actor.user_id, order.id, {"hold": hold, "reason": reason}
+            )
+
+    async def correction(self, actor: Actor, order_id: str, reason: str, key: str) -> None:
+        actor.require_owner()
+        if not reason.strip() or len(reason) > 1000:
+            raise ValueError("Укажите содержание и законное основание исправления")
+        async with self.work() as work:
+            order = await work.get_order(order_id)
+            if await work.seen(key):
+                return
+            await work.event(key, "LEGAL_CORRECTION", actor.user_id, order.id, {"text": reason})
