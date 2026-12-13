@@ -5,6 +5,7 @@ from poputka.application.ports import WorkFactory, WorkPort
 from poputka.application.settings_service import require_profile
 from poputka.domain.documents import DocumentLinks
 from poputka.domain.orders import State
+from poputka.domain.phone import normalize_phone
 from poputka.domain.reviews import Review
 from poputka.domain.users import Actor, Role
 
@@ -29,6 +30,16 @@ class PassengerService:
             user_id, sender_id, Role.OWNER if sender_id == self.owner_id else Role.PASSENGER, True
         )
 
+    async def saved_phone(self, actor: Actor) -> str | None:
+        actor.require_private()
+        async with self.work() as work:
+            return await work.saved_phone(actor.user_id)
+
+    async def save_phone(self, actor: Actor, phone: str | None) -> None:
+        actor.require_private()
+        async with self.work() as work:
+            await work.save_phone(actor.user_id, normalize_phone(phone) if phone else None)
+
     async def review(self, actor: Actor, order_id: str, rating: int, text: str, key: str) -> None:
         actor.require_private()
         async with self.work() as work:
@@ -47,7 +58,9 @@ class PassengerService:
                 if event["kind"] == "REVIEW_CONSENT_GIVEN"
             ]
             if not consents or consents[-1]["data"].get("passenger_id") != actor.user_id:
-                raise ValueError("Сначала отдельно подтвердите согласие через /review")
+                raise ValueError(
+                    "Сначала подтвердите согласие кнопкой «Оставить отзыв» в карточке поездки"
+                )
             await work.save_review(Review(order_id, actor.user_id, rating, text.strip()))
             await work.event(
                 key,
@@ -81,7 +94,8 @@ class PassengerService:
             "средняя оценка и количество оценок. Публикация текста не разрешается. "
             f"Срок — до удаления соответствующего заказа: {months} календарных месяцев "
             "после закрытия; при законном сохранении по претензии — до окончания его основания. "
-            f"Отозвать согласие и удалить отзыв: /remove_review {order_id} отзыв-согласия "
+            "Отозвать согласие и удалить отзыв можно кнопкой «Удалить свой отзыв» "
+            "в разделе «Мои персональные данные» "
             "или обратиться по телефону оператора. Отказ не влияет на перевозки. "
             "Доказательство согласия сохраняется с историей заказа в обоснованный срок.\n"
             f"{self.format_link(documents['privacy_policy_url'], 'Политика обработки данных')}\n"
@@ -108,7 +122,7 @@ class PassengerService:
                 raise ValueError("Согласие отозвано; повторное размещение — через перевозчика")
             evidence = await self._consent(work, order_id)
             if evidence["hash"] != expected_hash:
-                raise ValueError("Условия изменились. Повторно откройте /review")
+                raise ValueError("Условия изменились. Повторно нажмите «Оставить отзыв»")
             await work.event(
                 key,
                 "REVIEW_CONSENT_GIVEN",

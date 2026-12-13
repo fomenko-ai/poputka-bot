@@ -74,6 +74,15 @@ class Settings(BaseSettings):
     backup_hours: int = Field(default=24, ge=1, le=168)
     backup_keep_days: int = Field(default=7, ge=1, le=30)
     offer_minutes: int = Field(default=15, ge=1, le=1440)
+    nominatim_url: str = ""
+    nominatim_user_agent: str = "PoputkaBot/0.1"
+
+    @field_validator("nominatim_url")
+    @classmethod
+    def geocoder_url(cls, value: str) -> str:
+        if value:
+            validate_document_url(value)
+        return value.rstrip("/")
 
     @field_validator("tz")
     @classmethod

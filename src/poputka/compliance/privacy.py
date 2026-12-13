@@ -15,6 +15,7 @@ class PrivacyService:
             orders = await work.orders(actor.user_id)
             data = {
                 "user_id": actor.user_id,
+                "saved_phone": await work.saved_phone(actor.user_id),
                 "orders": [asdict(item) for item in orders],
                 "events": {item.id: await work.events(item.id) for item in orders},
                 "reviews": [
@@ -41,7 +42,8 @@ class PrivacyService:
             await work.notify(
                 key + ":owner",
                 self.owner_id,
-                f"Обращение о персональных данных {request_id}: {kind}. Просмотр: /requests",
+                f"Обращение о персональных данных {request_id}: {kind}. "
+                "Откройте «Обращения о данных».",
             )
             return request_id
 

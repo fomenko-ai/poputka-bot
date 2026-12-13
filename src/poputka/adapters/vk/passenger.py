@@ -5,14 +5,15 @@ from zoneinfo import ZoneInfo
 from poputka.adapters.vk.setup import Dialog
 from poputka.application.order_service import NewOrder
 from poputka.domain.geo import Coordinates
+from poputka.domain.phone import normalize_phone
 
 PROMPTS = [
-    "Точка подачи: укажите адрес или отправьте геопозицию VK.",
-    "Точка назначения: укажите адрес или отправьте геопозицию VK.",
-    "Телефон пассажира с кодом страны (для журнала заказов):",
+    "Точка подачи: укажите адрес или отправьте геопозицию VK.\n\nМосква, Тверская улица, 1",
+    "Точка назначения: укажите адрес или отправьте геопозицию VK.\n\nМосква, Арбат, 10",
+    "Телефон пассажира (для журнала заказов):\n\n+7 999 123-45-67\n8 999 123-45-67",
     "Дополнительные требования к перевозке (дети, кресла, доступность) или «Нет». "
-    "Укажите только необходимое для поездки:",
-    "Время предзаказа: ГГГГ-ММ-ДД ЧЧ:ММ (местное время перевозчика):",
+    "Укажите только необходимое для поездки:\n\nДетское кресло для ребёнка 5 лет",
+    "Время предзаказа: ГГГГ-ММ-ДД ЧЧ:ММ (местное время перевозчика):\n\n2027-01-15 14:30",
 ]
 
 
@@ -52,14 +53,12 @@ def collect_order(dialog: Dialog, text: str, geo: Coordinates | None, timezone: 
             return False
         if not text.strip() or len(text) > 500:
             raise ValueError("Укажите адрес до 500 символов")
+        if value.get("address") and value["address"] != text.strip():
+            value.pop("coordinates", None)
         value["address"] = text.strip()
         value["needs_address"] = False
     elif dialog.step == 2:
-        import re
-
-        if not re.fullmatch(r"\+?\d{10,15}", text.strip()):
-            raise ValueError("Укажите телефон с кодом страны")
-        dialog.data["phone"] = text.strip()
+        dialog.data["phone"] = normalize_phone(text)
     elif dialog.step == 3:
         if not text.strip() or len(text) > 1000:
             raise ValueError("Требования: до 1000 символов, либо «Нет»")

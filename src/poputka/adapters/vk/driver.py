@@ -2,7 +2,7 @@ from zoneinfo import ZoneInfo
 
 from poputka.application.pricing_service import money
 from poputka.domain.geo import haversine
-from poputka.domain.orders import Order
+from poputka.domain.orders import Order, status_label
 
 
 def describe(order: Order, timezone: str, owner: bool) -> str:
@@ -12,7 +12,7 @@ def describe(order: Order, timezone: str, owner: bool) -> str:
         else "Нет координат; маршрут оценивает водитель"
     )
     text = (
-        f"Заказ {order.id}\nСтатус: {order.state}\n"
+        f"Заказ {order.id}\nСтатус: {status_label(order.state)}\n"
         f"{order.pickup_address} → {order.destination_address}\n"
         f"Подача: {order.planned_start.astimezone(ZoneInfo(timezone)):%Y-%m-%d %H:%M %Z}\n"
         f"Слот: {order.slot_minutes} мин.\n{distance}\n"

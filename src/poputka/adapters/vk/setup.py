@@ -4,6 +4,7 @@ from decimal import Decimal
 from time import monotonic
 
 from poputka.domain.geo import Coordinates
+from poputka.domain.phone import normalize_phone
 
 
 def rubles_to_kopecks(text: str) -> int:
@@ -42,10 +43,10 @@ SETUP_FIELDS = [
     (
         "carrier",
         "driver_name",
-        "ФИО водителя. Если вы же водитель, отправьте «Я же водитель»:",
+        "ФИО водителя. Если вы же водитель, отправьте «Я водитель»:",
         str,
     ),
-    ("carrier", "phone", "Телефон перевозчика с кодом страны:", str),
+    ("carrier", "phone", "Телефон перевозчика:", normalize_phone),
     ("vehicle", "brand", "Марка автомобиля:", str),
     ("vehicle", "model", "Модель автомобиля:", str),
     ("vehicle", "plate", "Государственный регистрационный номер:", str),
@@ -66,12 +67,16 @@ SETUP_FIELDS = [
 ]
 
 
-def setup_fields(section: str | None = None) -> list:
-    return [item for item in SETUP_FIELDS if section is None or item[0] == section]
+def setup_fields(section: str | None = None, field_name: str | None = None) -> list:
+    return [
+        item
+        for item in SETUP_FIELDS
+        if (section is None or item[0] == section) and (field_name is None or item[1] == field_name)
+    ]
 
 
 def collect_setup(dialog: Dialog, text: str, geo: Coordinates | None = None) -> bool:
-    fields = setup_fields(dialog.data.get("section"))
+    fields = setup_fields(dialog.data.get("section"), dialog.data.get("field"))
     section, name, _, convert = fields[dialog.step]
     if section == "area" and name == "center":
         if geo is None:
@@ -86,10 +91,52 @@ def collect_setup(dialog: Dialog, text: str, geo: Coordinates | None = None) -> 
         except ValueError:
             raise ValueError("Некорректное значение; повторите ввод") from None
         carrier = dialog.data.setdefault("profile", {}).setdefault("carrier", {})
-        if section == "carrier" and name == "driver_name" and value.lower() == "я же водитель":
+        if (
+            section == "carrier"
+            and name == "driver_name"
+            and value.lower() in {"я водитель", "я же водитель"}
+        ):
             if carrier.get("legal_status") == "organization":
                 raise ValueError("Для организации укажите ФИО водителя")
             value = carrier["name"]
         dialog.data["profile"].setdefault(section, {})[name] = value
     dialog.step += 1
     return dialog.step == len(fields)
+
+
+FIELD_LABELS = {
+    "legal_status": "Статус перевозчика",
+    "name": "ФИО / наименование",
+    "driver_name": "ФИО водителя",
+    "phone": "Телефон",
+    "brand": "Марка",
+    "model": "Модель",
+    "plate": "Номер автомобиля",
+    "color": "Цвет",
+    "schedule_start": "Начало рабочего дня",
+    "schedule_end": "Конец рабочего дня",
+    "center": "Центр зоны",
+    "radius_km": "Радиус зоны",
+    "base_fare": "Подача",
+    "price_per_km": "Цена километра",
+    "minimum_fare": "Минимальная стоимость",
+    "route_factor": "Коэффициент маршрута",
+}
+
+SAMPLES = {
+    "legal_status": "ИП",
+    "name": "Иванов Иван Иванович",
+    "driver_name": "Иванов Иван Иванович",
+    "phone": "+7 999 123-45-67\n8 999 123-45-67",
+    "brand": "Лада",
+    "model": "Веста",
+    "plate": "А123АА77",
+    "color": "Белый",
+    "schedule_start": "08:00",
+    "schedule_end": "22:00",
+    "radius_km": "50",
+    "base_fare": "150,50",
+    "price_per_km": "30",
+    "minimum_fare": "200",
+    "route_factor": "1.3",
+}

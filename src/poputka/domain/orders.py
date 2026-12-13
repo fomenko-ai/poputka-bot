@@ -19,6 +19,24 @@ class State(StrEnum):
     EXPIRED = "EXPIRED"
 
 
+STATUS_LABELS = {
+    State.DRAFT: "Черновик",
+    State.PENDING: "Ожидает ответа водителя",
+    State.NEGOTIATING: "Согласование цены",
+    State.ACCEPTED: "Подтверждён",
+    State.ARRIVED: "Водитель прибыл",
+    State.IN_PROGRESS: "Поездка началась",
+    State.COMPLETED: "Завершён",
+    State.REJECTED: "Отклонён",
+    State.CANCELLED: "Отменён",
+    State.EXPIRED: "Срок заявки истёк",
+}
+
+
+def status_label(state: str) -> str:
+    return STATUS_LABELS.get(state, "Неизвестный статус")
+
+
 CLOSED = {State.COMPLETED, State.REJECTED, State.CANCELLED, State.EXPIRED}
 CONFIRMED = {State.ACCEPTED, State.ARRIVED, State.IN_PROGRESS}
 TRANSITIONS = {
@@ -92,7 +110,9 @@ class Order:
 
     def transition(self, target: State, now: datetime) -> None:
         if target not in TRANSITIONS.get(State(self.state), set()):
-            raise ValueError(f"Недопустимый переход {self.state} → {target}")
+            raise ValueError(
+                f"Недопустимый переход {status_label(self.state)} → {status_label(target)}"
+            )
         self.state = target
         match target:
             case State.ACCEPTED:

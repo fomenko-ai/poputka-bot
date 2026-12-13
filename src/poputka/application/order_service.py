@@ -10,7 +10,16 @@ from poputka.application.settings_service import require_setup
 from poputka.domain.carrier import Availability, Carrier
 from poputka.domain.documents import DocumentLinks
 from poputka.domain.geo import Coordinates, in_service_area
-from poputka.domain.orders import CLOSED, CONFIRMED, Order, State, overlaps, utcnow, valid_slot
+from poputka.domain.orders import (
+    CLOSED,
+    CONFIRMED,
+    Order,
+    State,
+    overlaps,
+    status_label,
+    utcnow,
+    valid_slot,
+)
 from poputka.domain.users import Actor, Role
 
 
@@ -49,10 +58,13 @@ class OrderService:
         self.timezone, self.offer_minutes = timezone, offer_minutes
         self.documents = documents
 
-    async def _notify(self, work: WorkPort, order: Order, key: str, text: str) -> None:
+    async def _notify(
+        self, work: WorkPort, order: Order, key: str, actor: Actor, text: str
+    ) -> None:
         passenger = await work.platform_id(order.passenger_id)
         for recipient in {passenger, self.owner_id}:
-            await work.notify(f"{key}:{recipient}", recipient, f"Заказ {order.id}\n{text}")
+            if recipient != actor.platform_id:
+                await work.notify(f"{key}:{recipient}", recipient, f"Заказ {order.id}\n{text}")
 
     async def create(self, actor: Actor, draft: NewOrder, key: str) -> Order:
         actor.require_private()
@@ -111,8 +123,9 @@ class OrderService:
                 work,
                 order,
                 key,
+                actor,
                 f"Заявка зарегистрирована. {order.pickup_address} → {order.destination_address}.\n"
-                f"Подача: {start.isoformat()}. Откройте заказ: /order {order.id}",
+                f"Подача: {start.isoformat()}. Выберите заказ в меню поездок.",
             )
             return order
 
@@ -158,11 +171,11 @@ class OrderService:
                 work,
                 order,
                 key,
+                actor,
                 f"Предложена цена {money(price)}. Причина: {reason or 'первичное согласование'}.\n"
                 f"План подачи: {order.planned_start.isoformat()}; слот {order.slot_minutes} мин.\n"
                 f"Действует прежняя цена: {money(order.agreed_price)}.\n"
-                f"Подтвердить: /accept {order.id} {order.offer_version}\n"
-                f"Отказаться от предложения: /decline {order.id} {order.offer_version}",
+                "Чтобы принять предложение или отказаться, откройте карточку заказа кнопкой.",
             )
 
     async def accept(self, actor: Actor, order_id: str, version: int, key: str) -> None:
@@ -203,7 +216,9 @@ class OrderService:
                 work,
                 order,
                 key,
-                f"Цена согласована: {money(order.agreed_price)}. Статус: {order.state}.\n"
+                actor,
+                f"Цена согласована: {money(order.agreed_price)}. "
+                f"Статус: {status_label(order.state)}.\n"
                 f"Планируемая подача: {order.planned_start.isoformat()}. "
                 f"Перевозчик: {json.loads(order.carrier_snapshot)['carrier']['name']}. "
                 "Дополнительные требования приняты к исполнению: "
@@ -242,6 +257,7 @@ class OrderService:
                 work,
                 order,
                 key,
+                actor,
                 f"Предложено время подачи {planned_at.isoformat()}. "
                 "Для подтверждения условий требуется новое предложение цены.",
             )
@@ -263,6 +279,7 @@ class OrderService:
                 work,
                 order,
                 key,
+                actor,
                 f"Предложение отклонено. Действует цена {money(order.agreed_price)}",
             )
 
@@ -302,7 +319,7 @@ class OrderService:
                     if status["value"] == Availability.BUSY:
                         await work.set_setting("availability", {"value": Availability.AVAILABLE})
             await work.event(key, "STATUS_CHANGED", actor.user_id, order.id, {"state": target})
-            info = f"Статус: {target}. Цена: {money(order.agreed_price)}."
+            info = f"Статус: {status_label(target)}. Цена: {money(order.agreed_price)}."
             if target == State.ARRIVED:
                 snapshot = json.loads(order.carrier_snapshot)
                 carrier, vehicle = snapshot["carrier"], snapshot["vehicle"]
@@ -311,7 +328,7 @@ class OrderService:
                     f"{vehicle['plate']}. Водитель: {carrier['driver_name']}, {carrier['phone']}."
                     f"\nМесто: {order.pickup_address}. Прибытие: {now.isoformat()}"
                 )
-            await self._notify(work, order, key, info)
+            await self._notify(work, order, key, actor, info)
 
     async def legal_hold(
         self, actor: Actor, order_id: str, hold: bool, reason: str, key: str

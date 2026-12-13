@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from pydantic import ValidationError
-from python_vk_bot import Application, Bot, MessageHandler
+from python_vk_bot import Application, Bot, MessageEventHandler, MessageHandler
 
 from poputka.adapters.vk.bot import VKNotification
 from poputka.adapters.vk.links import document_link
@@ -23,6 +23,7 @@ from poputka.compliance.privacy import PrivacyService
 from poputka.infrastructure.audit import warn_conflicts
 from poputka.infrastructure.backup import Backups, restore
 from poputka.infrastructure.database.engine import Database
+from poputka.infrastructure.geocoding import Nominatim
 from poputka.infrastructure.outbox import Outbox
 from poputka.settings import Settings
 
@@ -66,9 +67,11 @@ async def serve(settings: Settings) -> None:
             settings.vk.group_id,
             settings.tz,
             settings.pricing_mode,
+            Nominatim(settings.nominatim_url, settings.nominatim_user_agent),
         )
         app = Application(bot, settings.vk.group_id)
         app.add_handler(MessageHandler(router.handle))
+        app.add_handler(MessageEventHandler(router.handle_event))
 
         async def housekeeping() -> None:
             router.cleanup()

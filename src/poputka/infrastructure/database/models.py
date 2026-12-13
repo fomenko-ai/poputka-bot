@@ -30,6 +30,7 @@ class Base(DeclarativeBase):
 class UserRow(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(primary_key=True)
+    saved_phone: Mapped[str | None]
 
 
 class IdentityRow(Base):

@@ -45,6 +45,16 @@ class SQLiteWork:
             raise ValueError("Нет адреса доставки")
         return value
 
+    async def saved_phone(self, user_id: str) -> str | None:
+        row = await self.session.get(UserRow, user_id)
+        return row.saved_phone if row else None
+
+    async def save_phone(self, user_id: str, phone: str | None) -> None:
+        row = await self.session.get(UserRow, user_id)
+        if row is None:
+            raise ValueError("Пользователь не найден")
+        row.saved_phone = phone
+
     async def get_order(self, order_id: str) -> Order:
         row = await self.session.get(OrderRow, order_id)
         if row is None:

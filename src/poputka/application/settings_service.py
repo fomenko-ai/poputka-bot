@@ -46,7 +46,9 @@ async def require_setup(work: WorkPort, documents: DocumentLinks) -> dict:
     if readiness.get("version") != READINESS_VERSION or readiness.get(
         "profile_hash"
     ) != readiness_digest(profile):
-        raise ValueError("Приём новых заказов отключён до подтверждения владельцем /activate")
+        raise ValueError(
+            "Приём заказов отключён. Владелец должен открыть «Настройки» → «Подтвердить готовность»"
+        )
     return profile
 
 
@@ -114,7 +116,10 @@ class SettingsService:
             profile = await require_profile(work, self.documents)
             digest = readiness_digest(profile)
             if digest != expected_digest:
-                raise ValueError("Сведения изменились. Повторите /activate и проверьте перечень")
+                raise ValueError(
+                    "Сведения изменились. В настройках нажмите «Подтвердить готовность» "
+                    "и проверьте перечень"
+                )
             evidence = {
                 "version": READINESS_VERSION,
                 "profile_hash": digest,
