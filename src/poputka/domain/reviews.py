@@ -10,6 +10,6 @@ class Review:
 
     def __post_init__(self) -> None:
         if type(self.rating) is not int or not 1 <= self.rating <= 5:
-            raise ValueError("Оценка должна быть от 1 до 5")
+            raise ValueError("Оценка должна быть от 1 до 5.")
         if len(self.text) > 2000:
-            raise ValueError("Отзыв не должен превышать 2000 символов")
+            raise ValueError("Отзыв не должен превышать 2000 символов.")

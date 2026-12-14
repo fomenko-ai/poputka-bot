@@ -27,7 +27,7 @@ class PrivacyService:
     async def request(self, actor: Actor, kind: str, key: str) -> str:
         actor.require_private()
         if kind not in {"delete", "correct", "access"}:
-            raise ValueError("Тип обращения: delete, correct или access")
+            raise ValueError("Тип обращения: delete, correct или access.")
         async with self.work() as work:
             if await work.seen(key):
                 return "Обращение уже зарегистрировано"
@@ -55,7 +55,7 @@ class PrivacyService:
     async def resolve(self, actor: Actor, request_id: str, outcome: str, key: str) -> None:
         actor.require_owner()
         if not outcome.strip() or len(outcome) > 1000:
-            raise ValueError("Укажите результат и правовое основание обработки обращения")
+            raise ValueError("Укажите результат и правовое основание обработки обращения.")
         async with self.work() as work:
             if await work.seen(key):
                 return
@@ -80,7 +80,7 @@ class PrivacyService:
     async def remove_review(self, actor: Actor, order_id: str, reason: str, key: str) -> None:
         actor.require_private()
         if not reason.strip() or len(reason) > 500:
-            raise ValueError("Укажите основание удаления отзыва (до 500 символов)")
+            raise ValueError("Укажите основание удаления отзыва (до 500 символов).")
         async with self.work() as work:
             order = await work.get_order(order_id)
             order.authorize(actor)

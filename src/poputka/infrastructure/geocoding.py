@@ -45,7 +45,7 @@ class Nominatim:
 
     async def reverse(self, point: Coordinates) -> str:
         if not self.base_url:
-            raise ValueError("Сервис адресов не настроен")
+            raise ValueError("Сервис адресов не настроен.")
         async with self.lock:
             cached = self.cache.get(point)
             if cached and monotonic() - cached[0] < 3600:
@@ -54,7 +54,7 @@ class Nominatim:
             try:
                 address = await asyncio.to_thread(self._lookup, point)
             except URLError, TimeoutError, OSError, ValueError:
-                raise ValueError("Не удалось определить адрес") from None
+                raise ValueError("Не удалось определить адрес.") from None
             finally:
                 self.next_request = monotonic() + 1.1
             self.cleanup()

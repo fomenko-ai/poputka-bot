@@ -23,7 +23,7 @@ class PassengerService:
 
     async def actor(self, sender_id: int, peer_id: int) -> Actor:
         if sender_id <= 0 or sender_id != peer_id:
-            raise ValueError("Откройте личный диалог с сообществом")
+            raise ValueError("Откройте личный диалог с сообществом.")
         async with self.work() as work:
             user_id = await work.identity(sender_id)
         return Actor(
@@ -45,12 +45,12 @@ class PassengerService:
         async with self.work() as work:
             order = await work.get_order(order_id)
             if order.passenger_id != actor.user_id or order.state != State.COMPLETED:
-                raise ValueError("Отзыв доступен только пассажиру завершённой поездки")
+                raise ValueError("Отзыв доступен только пассажиру завершённой поездки.")
             if await work.seen(key):
                 return
             if any(event["kind"] == "REVIEW_ERASED" for event in await work.events(order_id)):
                 raise ValueError(
-                    "Отзыв был удалён. Повторное размещение требует обращения к перевозчику"
+                    "Отзыв был удалён. Повторное размещение требует обращения к перевозчику."
                 )
             consents = [
                 event
@@ -59,7 +59,7 @@ class PassengerService:
             ]
             if not consents or consents[-1]["data"].get("passenger_id") != actor.user_id:
                 raise ValueError(
-                    "Сначала подтвердите согласие кнопкой «Оставить отзыв» в карточке поездки"
+                    "Сначала подтвердите согласие кнопкой «Оставить отзыв» в карточке поездки."
                 )
             await work.save_review(Review(order_id, actor.user_id, rating, text.strip()))
             await work.event(
@@ -75,7 +75,7 @@ class PassengerService:
         async with self.work() as work:
             order = await work.get_order(order_id)
             if order.passenger_id != actor.user_id or order.state != State.COMPLETED:
-                raise ValueError("Согласие доступно пассажиру завершённой поездки")
+                raise ValueError("Согласие доступно пассажиру завершённой поездки.")
             return await self._consent(work, order_id)
 
     async def _consent(self, work: WorkPort, order_id: str) -> dict:
@@ -84,20 +84,21 @@ class PassengerService:
         months = (await work.setting("retention", {"months": 6}))["months"]
         status = {"physical": "физическое лицо", "ip": "ИП", "organization": "организация"}
         text = (
-            f"Отдельное добровольное согласие на обработку оценки и отзыва.\n"
+            f"Отдельное добровольное согласие на обработку оценки и отзыва.\n\n"
             f"Оператор: {carrier['name']} ({status[carrier['legal_status']]}), "
-            f"телефон {carrier['phone']}.\n"
+            f"телефон {carrier['phone']}.\n\n"
             f"Я разрешаю обрабатывать мою оценку, текст отзыва, связь с заказом {order_id} "
             "и идентификатором пользователя для обратной связи и расчёта рейтинга: "
-            "собирать, записывать, хранить, уточнять, использовать и удалять автоматизированно. "
-            "Доступ к тексту имеет перевозчик; другим пассажирам показываются только "
-            "средняя оценка и количество оценок. Публикация текста не разрешается. "
+            "собирать, записывать, хранить, уточнять, использовать и удалять автоматизированно.\n\n"
+            "Доступ к тексту имеет перевозчик.\n\nДругим пассажирам показываются только "
+            "средняя оценка и количество оценок.\n\nПубликация текста не разрешается.\n\n"
             f"Срок — до удаления соответствующего заказа: {months} календарных месяцев "
-            "после закрытия; при законном сохранении по претензии — до окончания его основания. "
+            "после закрытия.\n\n"
+            "При законном сохранении по претензии — до окончания его основания.\n\n"
             "Отозвать согласие и удалить отзыв можно кнопкой «Удалить свой отзыв» "
             "в разделе «Мои персональные данные» "
-            "или обратиться по телефону оператора. Отказ не влияет на перевозки. "
-            "Доказательство согласия сохраняется с историей заказа в обоснованный срок.\n"
+            "или обратиться по телефону оператора.\n\nОтказ не влияет на перевозки.\n\n"
+            "Доказательство согласия сохраняется с историей заказа в обоснованный срок.\n\n"
             f"{self.format_link(documents['privacy_policy_url'], 'Политика обработки данных')}\n"
             f"{self.format_link(documents['carrier_info_url'], 'Сведения об операторе')}\n"
             "Подтверждаю согласие отдельным действием «Согласен, оставить отзыв»."
@@ -115,14 +116,14 @@ class PassengerService:
         async with self.work() as work:
             order = await work.get_order(order_id)
             if order.passenger_id != actor.user_id or order.state != State.COMPLETED:
-                raise ValueError("Согласие доступно пассажиру завершённой поездки")
+                raise ValueError("Согласие доступно пассажиру завершённой поездки.")
             if await work.seen(key):
                 return
             if any(event["kind"] == "REVIEW_ERASED" for event in await work.events(order_id)):
-                raise ValueError("Согласие отозвано; повторное размещение — через перевозчика")
+                raise ValueError("Согласие отозвано. Повторное размещение — через перевозчика.")
             evidence = await self._consent(work, order_id)
             if evidence["hash"] != expected_hash:
-                raise ValueError("Условия изменились. Повторно нажмите «Оставить отзыв»")
+                raise ValueError("Условия изменились. Повторно нажмите «Оставить отзыв».")
             await work.event(
                 key,
                 "REVIEW_CONSENT_GIVEN",
@@ -139,7 +140,7 @@ class PassengerService:
     async def moderate(self, actor: Actor, order_id: str, reason: str, key: str) -> None:
         actor.require_owner()
         if not reason.strip() or len(reason) > 500:
-            raise ValueError("Укажите законное основание модерации")
+            raise ValueError("Укажите законное основание модерации.")
         async with self.work() as work:
             if await work.seen(key):
                 return

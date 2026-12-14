@@ -36,13 +36,13 @@ class NewOrder:
     def validate(self) -> None:
         for value in (self.pickup_address, self.destination_address):
             if not value.strip() or len(value) > 500:
-                raise ValueError("Для журнала укажите адрес каждой точки (до 500 символов)")
+                raise ValueError("Для журнала укажите адрес каждой точки (до 500 символов).")
         if not re.fullmatch(r"\+?\d{10,15}", self.phone):
-            raise ValueError("Укажите телефон с кодом страны")
+            raise ValueError("Укажите телефон с кодом страны.")
         if not self.requirements.strip() or len(self.requirements) > 1000:
-            raise ValueError("Требования: до 1000 символов, либо «Нет»")
+            raise ValueError("Требования: до 1000 символов, либо «Нет».")
         if self.scheduled_at is not None and self.scheduled_at.tzinfo is None:
-            raise ValueError("Укажите часовой пояс предзаказа")
+            raise ValueError("Укажите часовой пояс предзаказа.")
 
 
 class OrderService:
@@ -69,12 +69,12 @@ class OrderService:
     async def create(self, actor: Actor, draft: NewOrder, key: str) -> Order:
         actor.require_private()
         if actor.role == Role.OWNER:
-            raise ValueError("Оформите заказ с аккаунта пассажира")
+            raise ValueError("Оформите заказ с аккаунта пассажира.")
         draft.validate()
         now = utcnow()
         start = draft.scheduled_at or now
         if start < now and draft.scheduled_at is not None:
-            raise ValueError("Предзаказ должен быть на будущее время")
+            raise ValueError("Предзаказ должен быть на будущее время.")
         async with self.work() as work:
             if await work.seen(key):
                 for order in await work.orders(actor.user_id):
@@ -85,9 +85,9 @@ class OrderService:
             profile = await require_setup(work, self.documents)
             status = await work.setting("availability", {"value": Availability.OFFLINE})
             if draft.scheduled_at is None and status["value"] != Availability.AVAILABLE:
-                raise ValueError("Водитель сейчас недоступен. Можно оформить предзаказ")
+                raise ValueError("Водитель сейчас недоступен. Можно оформить предзаказ.")
             if not Carrier(**profile["carrier"]).working_at(start, self.timezone):
-                raise ValueError("Время подачи находится вне рабочего графика перевозчика")
+                raise ValueError("Время подачи находится вне рабочего графика перевозчика.")
             if draft.pickup:
                 area = profile["area"]
                 if not in_service_area(
@@ -95,10 +95,10 @@ class OrderService:
                     Coordinates(area["latitude"], area["longitude"]),
                     area["radius_km"],
                 ):
-                    raise ValueError("Точка подачи вне зоны обслуживания")
+                    raise ValueError("Точка подачи вне зоны обслуживания.")
             existing = await work.orders(actor.user_id)
             if sum(State(item.state) not in CLOSED for item in existing) >= 5:
-                raise ValueError("У вас уже пять открытых заказов")
+                raise ValueError("У вас уже пять открытых заказов.")
             slot = profile["slot_minutes"]
             order = Order(
                 id=str(uuid4()),
@@ -124,8 +124,9 @@ class OrderService:
                 order,
                 key,
                 actor,
-                f"Заявка зарегистрирована. {order.pickup_address} → {order.destination_address}.\n"
-                f"Подача: {start.isoformat()}. Выберите заказ в меню поездок.",
+                f"Заявка зарегистрирована.\n\n"
+                f"{order.pickup_address} → {order.destination_address}.\n\n"
+                f"Подача: {start.isoformat()}.\n\nВыберите заказ в меню поездок.",
             )
             return order
 
@@ -158,7 +159,7 @@ class OrderService:
                 actor.require_owner()
                 valid_slot(slot_minutes)
                 if order.state not in {State.PENDING, State.NEGOTIATING}:
-                    raise ValueError("Слот подтверждённого заказа изменять нельзя")
+                    raise ValueError("Слот подтверждённого заказа изменять нельзя.")
                 order.slot_minutes = slot_minutes
                 order.planned_end = order.planned_start + timedelta(minutes=slot_minutes)
             order.propose(actor, price, reason, utcnow(), self.offer_minutes)
@@ -172,9 +173,11 @@ class OrderService:
                 order,
                 key,
                 actor,
-                f"Предложена цена {money(price)}. Причина: {reason or 'первичное согласование'}.\n"
-                f"План подачи: {order.planned_start.isoformat()}; слот {order.slot_minutes} мин.\n"
-                f"Действует прежняя цена: {money(order.agreed_price)}.\n"
+                f"Предложена цена {money(price)}.\n\n"
+                f"Причина: {reason or 'первичное согласование'}.\n\n"
+                f"План подачи: {order.planned_start.isoformat()}.\n\n"
+                f"Слот: {order.slot_minutes} мин.\n\n"
+                f"Действует прежняя цена: {money(order.agreed_price)}.\n\n"
                 "Чтобы принять предложение или отказаться, откройте карточку заказа кнопкой.",
             )
 
@@ -190,12 +193,12 @@ class OrderService:
             if not was_confirmed:
                 profile = await require_setup(work, self.documents)
                 if order.preorder and order.planned_start < now:
-                    raise ValueError("Время предзаказа уже прошло; оформите новую заявку")
+                    raise ValueError("Время предзаказа уже прошло. Оформите новую заявку.")
                 if not order.preorder:
                     order.planned_start = max(order.planned_start, now)
                     order.planned_end = order.planned_start + timedelta(minutes=order.slot_minutes)
                 if not Carrier(**profile["carrier"]).working_at(order.planned_start, self.timezone):
-                    raise ValueError("Время подачи находится вне рабочего графика")
+                    raise ValueError("Время подачи находится вне рабочего графика.")
                 order.carrier_snapshot = json.dumps(
                     {"carrier": profile["carrier"], "vehicle": profile["vehicle"]},
                     ensure_ascii=False,
@@ -204,11 +207,11 @@ class OrderService:
                     if other.id == order.id or other.state not in CONFIRMED:
                         continue
                     if overlaps(order, other) or (not order.preorder and not other.preorder):
-                        raise ValueError("Время занято подтверждённым заказом")
+                        raise ValueError("Время занято подтверждённым заказом.")
                 if not order.preorder:
                     status = await work.setting("availability", {"value": Availability.OFFLINE})
                     if status["value"] != Availability.AVAILABLE:
-                        raise ValueError("Водитель сейчас не на линии")
+                        raise ValueError("Водитель сейчас не на линии.")
                     await work.set_setting("availability", {"value": Availability.BUSY})
             await work.save_order(order)
             await work.event(key, "PRICE_AGREED", actor.user_id, order.id, change)
@@ -217,12 +220,12 @@ class OrderService:
                 order,
                 key,
                 actor,
-                f"Цена согласована: {money(order.agreed_price)}. "
-                f"Статус: {status_label(order.state)}.\n"
-                f"Планируемая подача: {order.planned_start.isoformat()}. "
-                f"Перевозчик: {json.loads(order.carrier_snapshot)['carrier']['name']}. "
+                f"Цена согласована: {money(order.agreed_price)}.\n\n"
+                f"Статус: {status_label(order.state)}.\n\n"
+                f"Планируемая подача: {order.planned_start.isoformat()}.\n\n"
+                f"Перевозчик: {json.loads(order.carrier_snapshot)['carrier']['name']}.\n\n"
                 "Дополнительные требования приняты к исполнению: "
-                f"{order.requirements or 'не указаны'}. "
+                f"{order.requirements or 'не указаны'}.\n\n"
                 "Изменение условий может повлиять на цену только после нового согласования.",
             )
 
@@ -231,16 +234,16 @@ class OrderService:
     ) -> None:
         actor.require_owner()
         if planned_at.tzinfo is None or planned_at <= utcnow():
-            raise ValueError("Укажите будущее время подачи с часовым поясом")
+            raise ValueError("Укажите будущее время подачи с часовым поясом.")
         async with self.work() as work:
             order = await work.get_order(order_id)
             if await work.seen(key):
                 return
             if order.state not in {State.PENDING, State.NEGOTIATING}:
-                raise ValueError("План подачи задаётся до подтверждения заказа")
+                raise ValueError("План подачи задаётся до подтверждения заказа.")
             profile = await require_setup(work, self.documents)
             if not Carrier(**profile["carrier"]).working_at(planned_at, self.timezone):
-                raise ValueError("Время подачи находится вне рабочего графика")
+                raise ValueError("Время подачи находится вне рабочего графика.")
             order.planned_start = planned_at
             order.planned_end = planned_at + timedelta(minutes=order.slot_minutes)
             order.offer_version += 1
@@ -271,7 +274,7 @@ class OrderService:
             if order.offer_version != version or order.proposed_price is None:
                 raise ValueError("Предложение устарело")
             if order.proposed_by == actor.user_id:
-                raise ValueError("Отказаться может другая сторона")
+                raise ValueError("Отказаться может другая сторона.")
             order.clear_offer()
             await work.save_order(order)
             await work.event(key, "OFFER_DECLINED", actor.user_id, order.id, {"version": version})
@@ -280,7 +283,7 @@ class OrderService:
                 order,
                 key,
                 actor,
-                f"Предложение отклонено. Действует цена {money(order.agreed_price)}",
+                f"Предложение отклонено. Действует цена {money(order.agreed_price)}.",
             )
 
     async def transition(self, actor: Actor, order_id: str, target: State, key: str) -> None:
@@ -297,13 +300,13 @@ class OrderService:
                 State.REJECTED,
                 State.EXPIRED,
             }:
-                raise ValueError("Для подтверждения используйте согласование цены")
+                raise ValueError("Для подтверждения используйте согласование цены.")
             if await work.seen(key):
                 return
             if target in {State.ARRIVED, State.IN_PROGRESS}:
                 for other in await work.orders():
                     if other.id != order.id and other.state in {State.ARRIVED, State.IN_PROGRESS}:
-                        raise ValueError("Уже выполняется другая поездка")
+                        raise ValueError("Уже выполняется другая поездка.")
                 await work.set_setting("availability", {"value": Availability.BUSY})
             now = utcnow()
             order.transition(target, now)
@@ -319,14 +322,15 @@ class OrderService:
                     if status["value"] == Availability.BUSY:
                         await work.set_setting("availability", {"value": Availability.AVAILABLE})
             await work.event(key, "STATUS_CHANGED", actor.user_id, order.id, {"state": target})
-            info = f"Статус: {status_label(target)}. Цена: {money(order.agreed_price)}."
+            info = f"Статус: {status_label(target)}.\n\nЦена: {money(order.agreed_price)}."
             if target == State.ARRIVED:
                 snapshot = json.loads(order.carrier_snapshot)
                 carrier, vehicle = snapshot["carrier"], snapshot["vehicle"]
                 info += (
-                    f"\nАвтомобиль: {vehicle['brand']} {vehicle['model']}, {vehicle['color']}, "
-                    f"{vehicle['plate']}. Водитель: {carrier['driver_name']}, {carrier['phone']}."
-                    f"\nМесто: {order.pickup_address}. Прибытие: {now.isoformat()}"
+                    f"\n\nАвтомобиль: {vehicle['brand']} {vehicle['model']}, {vehicle['color']}, "
+                    f"{vehicle['plate']}.\n\n"
+                    f"Водитель: {carrier['driver_name']}, {carrier['phone']}."
+                    f"\n\nМесто: {order.pickup_address}.\n\nПрибытие: {now.isoformat()}"
                 )
             await self._notify(work, order, key, actor, info)
 
@@ -335,7 +339,7 @@ class OrderService:
     ) -> None:
         actor.require_owner()
         if not reason.strip() or len(reason) > 500:
-            raise ValueError("Укажите основание (до 500 символов)")
+            raise ValueError("Укажите основание (до 500 символов).")
         async with self.work() as work:
             if await work.seen(key):
                 return
@@ -349,7 +353,7 @@ class OrderService:
     async def correction(self, actor: Actor, order_id: str, reason: str, key: str) -> None:
         actor.require_owner()
         if not reason.strip() or len(reason) > 1000:
-            raise ValueError("Укажите содержание и законное основание исправления")
+            raise ValueError("Укажите содержание и законное основание исправления.")
         async with self.work() as work:
             order = await work.get_order(order_id)
             if await work.seen(key):

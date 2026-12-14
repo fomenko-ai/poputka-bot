@@ -110,7 +110,7 @@ class SQLiteWork:
     async def save_review(self, review: Review) -> None:
         existing = await self.session.get(ReviewRow, review.order_id)
         if existing and existing.hidden:
-            raise ValueError("Изменение скрытого отзыва требует обращения к перевозчику")
+            raise ValueError("Изменение скрытого отзыва требует обращения к перевозчику.")
         await self.session.merge(ReviewRow(**asdict(review), hidden=False))
 
     async def reviews(self, public: bool = False) -> list[dict]:
@@ -167,5 +167,5 @@ class SQLiteWork:
     async def resolve_request(self, request_id: str, outcome: str) -> None:
         row = await self.session.get(PrivacyRequestRow, request_id)
         if row is None or row.resolved_at is not None:
-            raise ValueError("Обращение не найдено или уже закрыто")
+            raise ValueError("Обращение не найдено или уже закрыто.")
         row.outcome, row.resolved_at = outcome, utcnow()

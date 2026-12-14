@@ -27,7 +27,7 @@ async def test_unconfigured_geocoding_uses_no_network() -> None:
 async def test_geocoder_errors_do_not_expose_transport_details() -> None:
     geocoder = Nominatim("https://geo.example.org")
     geocoder._lookup = Mock(side_effect=OSError("sensitive transport details"))
-    with pytest.raises(ValueError, match=r"^Не удалось определить адрес$"):
+    with pytest.raises(ValueError, match=r"^Не удалось определить адрес\.$"):
         await geocoder.reverse(Coordinates(55.7, 37.6))
 
 

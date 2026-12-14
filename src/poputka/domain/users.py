@@ -16,9 +16,9 @@ class Actor:
 
     def require_private(self) -> None:
         if not self.private:
-            raise ValueError("Действие доступно только в личном диалоге")
+            raise ValueError("Действие доступно только в личном диалоге.")
 
     def require_owner(self) -> None:
         self.require_private()
         if self.role != Role.OWNER:
-            raise ValueError("Действие доступно только владельцу")
+            raise ValueError("Действие доступно только владельцу.")

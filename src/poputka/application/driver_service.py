@@ -23,7 +23,7 @@ class DriverService:
                 or (item.state == State.ACCEPTED and not item.preorder)
                 for item in orders
             ):
-                raise ValueError("Сначала завершите или отмените текущую поездку")
+                raise ValueError("Сначала завершите или отмените текущую поездку.")
             await work.set_setting(
                 "availability",
                 {

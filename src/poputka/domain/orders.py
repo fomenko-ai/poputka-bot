@@ -55,7 +55,7 @@ def utcnow() -> datetime:
 
 def valid_slot(minutes: int) -> None:
     if type(minutes) is not int or not 1 <= minutes <= 1440:
-        raise ValueError("Слот должен быть от 1 до 1440 минут")
+        raise ValueError("Слот должен быть от 1 до 1440 минут.")
 
 
 @dataclass
@@ -111,7 +111,7 @@ class Order:
     def transition(self, target: State, now: datetime) -> None:
         if target not in TRANSITIONS.get(State(self.state), set()):
             raise ValueError(
-                f"Недопустимый переход {status_label(self.state)} → {status_label(target)}"
+                f"Недопустимый переход {status_label(self.state)} → {status_label(target)}."
             )
         self.state = target
         match target:
@@ -140,11 +140,11 @@ class Order:
         if State(self.state) in CLOSED:
             raise ValueError("Заказ закрыт")
         if type(price) is not int or not 0 < price <= 100_000_000:
-            raise ValueError("Цена должна быть от 1 до 100000000 копеек")
+            raise ValueError("Цена должна быть от 1 до 100000000 копеек.")
         if self.agreed_price is not None and not reason.strip():
-            raise ValueError("Укажите причину изменения согласованной цены")
+            raise ValueError("Укажите причину изменения согласованной цены.")
         if len(reason) > 500:
-            raise ValueError("Причина не должна превышать 500 символов")
+            raise ValueError("Причина не должна превышать 500 символов.")
         self.proposed_price = price
         self.proposed_by = actor.user_id
         self.offer_reason = reason.strip()
@@ -158,11 +158,11 @@ class Order:
         if State(self.state) in CLOSED:
             raise ValueError("Заказ закрыт")
         if self.proposed_price is None or version != self.offer_version:
-            raise ValueError("Предложение устарело; откройте заказ заново")
+            raise ValueError("Предложение устарело. Откройте заказ заново.")
         if self.offer_expires_at is None or now >= self.offer_expires_at:
             raise ValueError("Время предложения истекло")
         if (self.proposed_by == self.passenger_id) == (actor.user_id == self.passenger_id):
-            raise ValueError("Предложение должна подтвердить другая сторона")
+            raise ValueError("Предложение должна подтвердить другая сторона.")
         change = {
             "previous_price": self.agreed_price,
             "agreed_price": self.proposed_price,

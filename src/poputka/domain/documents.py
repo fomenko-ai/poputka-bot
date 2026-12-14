@@ -14,7 +14,7 @@ def validate_document_url(value: str) -> str:
         or parts.port not in {None, 443}
         or any(char.isspace() or char in "[]|" for char in value)
     ):
-        raise ValueError("Укажите HTTPS-ссылку на опубликованный документ")
+        raise ValueError("Укажите HTTPS-ссылку на опубликованный документ.")
     return value
 
 

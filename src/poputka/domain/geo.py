@@ -11,9 +11,9 @@ class Coordinates:
 
     def __post_init__(self) -> None:
         if not isfinite(self.latitude) or not -90 <= self.latitude <= 90:
-            raise ValueError("Широта должна быть от -90 до 90")
+            raise ValueError("Широта должна быть от -90 до 90.")
         if not isfinite(self.longitude) or not -180 <= self.longitude <= 180:
-            raise ValueError("Долгота должна быть от -180 до 180")
+            raise ValueError("Долгота должна быть от -180 до 180.")
 
 
 def haversine(a: Coordinates, b: Coordinates) -> float:
@@ -27,5 +27,5 @@ def haversine(a: Coordinates, b: Coordinates) -> float:
 
 def in_service_area(point: Coordinates, center: Coordinates, radius_km: float) -> bool:
     if not isfinite(radius_km) or radius_km <= 0:
-        raise ValueError("Радиус должен быть положительным")
+        raise ValueError("Радиус должен быть положительным.")
     return haversine(point, center) <= radius_km

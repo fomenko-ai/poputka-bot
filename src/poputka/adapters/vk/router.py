@@ -239,7 +239,7 @@ class Router:
             logger.error("Ошибка обработки события: %s", type(exc).__name__)
             await self.say(
                 message.peer_id,
-                "Не удалось выполнить действие. Повторите позже. "
+                "Не удалось выполнить действие.\n\nПовторите позже.\n\n"
                 "Зарегистрированный заказ доступен в списке поездок.",
                 menu(actor is not None and actor.role == Role.OWNER),
             )
@@ -256,7 +256,7 @@ class Router:
         except ValueError:
             raise ValueError("Некорректная страница списка") from None
         if page < 0 or (page and page * 5 >= len(entries)):
-            raise ValueError("Страница недоступна. Откройте список заново")
+            raise ValueError("Страница недоступна. Откройте список заново.")
         for text, buttons in entries[page * 5 : page * 5 + 5]:
             await self.say(peer, text, inline(buttons))
         if not entries:
@@ -283,26 +283,26 @@ class Router:
         documents = profile["documents"]
         status = {"physical": "физическое лицо", "ip": "ИП", "organization": "организация"}
         return (
-            f"Перевозчик: {carrier['name']} ({status[carrier['legal_status']]}). "
-            f"Телефон: {carrier['phone']}. Водитель: {carrier['driver_name']}.\n"
+            f"Перевозчик: {carrier['name']} ({status[carrier['legal_status']]}).\n\n"
+            f"Телефон: {carrier['phone']}.\n\nВодитель: {carrier['driver_name']}.\n\n"
             f"Автомобиль: {vehicle['brand']} {vehicle['model']}, "
-            f"{vehicle['color']}, {vehicle['plate']}.\n"
+            f"{vehicle['color']}, {vehicle['plate']}.\n\n"
             f"График: {carrier['schedule_start']}–{carrier['schedule_end']} "
-            "(равные значения — круглосуточно; местное время перевозчика).\n"
+            "(равные значения — круглосуточно, местное время перевозчика).\n\n"
             f"{document_link(documents['privacy_policy_url'], 'Политика обработки данных')}\n"
             f"{document_link(documents['carrier_info_url'], 'Сведения о перевозчике')}\n"
             f"{document_link(documents['terms_url'], 'Условия перевозки')}\n"
-            "Оплата напрямую перевозчику. Просмотр информации не является согласием на отзывы."
+            "Оплата напрямую перевозчику.\n\nПросмотр информации не является согласием на отзывы."
         )
 
     async def activation_prompt(self, peer: int) -> None:
         profile = await self.settings.get()
         if not profile:
-            raise ValueError("Нажмите «Начать» и завершите первоначальную настройку")
+            raise ValueError("Нажмите «Начать» и завершите первоначальную настройку.")
         self.dialogs[peer] = Dialog("activation", data={"digest": readiness_digest(profile)})
         await self.say(
             peer,
-            READINESS_TEXT + "\nДля подтверждения отправьте «Подтверждаю». "
+            READINESS_TEXT + "\n\nДля подтверждения отправьте «Подтверждаю».\n\n"
             "Для выхода нажмите «Отмена».",
             Keyboard(buttons=[[TextButton(label="Подтверждаю")], *controls().buttons]),
         )
@@ -331,7 +331,9 @@ class Router:
         if keyboard:
             keyboard.buttons.extend(controls().buttons)
         sample = SAMPLES.get(name, "")
-        await self.say(peer, prefix + prompt + ("\n\n" + sample if sample else ""), keyboard)
+        await self.say(
+            peer, prefix + prompt + ("\n\nПример: " + sample if sample else ""), keyboard
+        )
 
     async def command(
         self,
@@ -372,7 +374,7 @@ class Router:
                 raise ValueError("Раздел не найден")
             await self.say(
                 peer,
-                "Выберите поле для изменения:",
+                "Выберите поле для изменения.",
                 text_menu(
                     [
                         (FIELD_LABELS[name], f"/field {section} {name}")
@@ -389,7 +391,7 @@ class Router:
                 raise ValueError("Поле не найдено")
             profile = await self.settings.get()
             if not profile:
-                raise ValueError("Нажмите «Начать», чтобы заполнить стартовые настройки")
+                raise ValueError("Нажмите «Начать», чтобы заполнить стартовые настройки.")
             self.dialogs[peer] = Dialog(
                 "setup",
                 data={
@@ -457,9 +459,9 @@ class Router:
             self.dialogs[peer] = Dialog("parameter", data={"command": command})
             await self.say(
                 peer,
-                "Длительность слота в минутах:\n\n60"
+                "Длительность слота в минутах.\n\nПример: 60"
                 if command == "/slot"
-                else "Срок хранения закрытых заказов в месяцах (от 6 до 120):\n\n6",
+                else "Срок хранения закрытых заказов в месяцах (от 6 до 120).\n\nПример: 6",
             )
             return
         if (
@@ -472,11 +474,11 @@ class Router:
             self.dialogs[peer] = Dialog("parameter", data={"command": command, "id": argument})
             await self.say(
                 peer,
-                "Содержание исправления:\n\nУточнён адрес подачи: Москва, Арбат, 10"
+                "Содержание исправления.\n\nПример: Уточнён адрес подачи: Москва, Арбат, 10"
                 if command == "/correction"
-                else "Укажите результат и основание:\n\nДанные предоставлены по запросу"
+                else "Укажите результат и основание.\n\nПример: Данные предоставлены по запросу."
                 if command == "/resolve"
-                else "Укажите основание:\n\nОтзыв согласия на обработку отзыва",
+                else "Укажите основание.\n\nПример: Отзыв согласия на обработку отзыва.",
             )
             return
         if command in {"/menu", "/help"} or (command == "/start" and not argument):
@@ -484,9 +486,9 @@ class Router:
             profile = await self.settings.get()
             await self.say(
                 peer,
-                "Меню PoputkaBot. Выберите действие кнопкой."
+                "Меню PoputkaBot.\n\nВыберите действие кнопкой."
                 + (
-                    "\nДля первого запуска нажмите «Начать» или отправьте «Старт»."
+                    "\n\nДля первого запуска нажмите «Начать» или отправьте «Старт»."
                     if owner and not profile
                     else ""
                 ),
@@ -496,26 +498,26 @@ class Router:
             actor.require_owner()
             section = argument.strip() if command == "/edit" else None
             if section is not None and section not in {"carrier", "vehicle", "tariff", "area"}:
-                raise ValueError("Раздел: carrier, vehicle, tariff или area")
+                raise ValueError("Раздел: carrier, vehicle, tariff или area.")
             profile = await self.settings.get()
             if section and not profile:
-                raise ValueError("Нажмите «Начать» и завершите первоначальную настройку")
+                raise ValueError("Нажмите «Начать» и завершите первоначальную настройку.")
             self.dialogs[peer] = Dialog(
                 "setup", data={"section": section, "profile": profile or {}}
             )
             await self.setup_prompt(
                 peer,
                 self.dialogs[peer],
-                "Данные не проходят автоматическую юридическую проверку. "
-                "Подготовьте документы перевозчика. Для отмены нажмите «Отмена».\n",
+                "Данные не проходят автоматическую юридическую проверку.\n\n"
+                "Подготовьте документы перевозчика.\n\nДля отмены нажмите «Отмена».\n\n",
             )
         elif command in {"/new", "/preorder"}:
             profile = await self.settings.ready()
             self.dialogs[peer] = Dialog("order", data={"preorder": command == "/preorder"})
             await self.say(
                 peer,
-                self.carrier_information(profile) + "\nЧерновик исчезает через "
-                "24 часа без активности и при перезапуске. Для отмены нажмите «Отмена».\n",
+                self.carrier_information(profile) + "\n\nЧерновик исчезает через "
+                "24 часа без активности и при перезапуске.\n\nДля отмены нажмите «Отмена».\n",
             )
             await self.order_input_prompt(actor, self.dialogs[peer])
         elif command in {"/orders", "/pending", "/current", "/preorders"}:
@@ -550,7 +552,7 @@ class Router:
         elif command == "/order":
             values = argument.split()
             if not values:
-                raise ValueError("Выберите заказ в списке поездок")
+                raise ValueError("Выберите заказ в списке поездок.")
             await self.order_card(
                 actor, values[0], edit_cmid, int(values[1]) if len(values) > 1 else 0
             )
@@ -563,14 +565,14 @@ class Router:
             )
             await self.say(
                 peer,
-                "Укажите предлагаемую цену в рублях:"
+                "Укажите предлагаемую цену в рублях."
                 + (
                     " Предлагая цену, подтвердите возможность выполнить указанные "
                     "в заказе дополнительные требования."
                     if owner
                     else ""
                 )
-                + "\n\n350\n350,50",
+                + "\n\nПример: 350\n350,50",
             )
         elif command == "/arrival":
             actor.require_owner()
@@ -579,7 +581,7 @@ class Router:
             await self.say(
                 peer,
                 "Планируемое время подачи: ГГГГ-ММ-ДД ЧЧ:ММ (местное время). "
-                "После изменения нужно заново предложить цену и получить подтверждение.\n\n"
+                "После изменения нужно заново предложить цену и получить подтверждение.\n\nПример: "
                 + (datetime.now(ZoneInfo(self.timezone)) + timedelta(hours=1)).strftime(
                     "%Y-%m-%d %H:%M"
                 ),
@@ -587,7 +589,7 @@ class Router:
         elif command in {"/accept", "/decline"}:
             values = argument.split()
             if len(values) != 2:
-                raise ValueError("Откройте карточку заказа и выберите предложение заново")
+                raise ValueError("Откройте карточку заказа и выберите предложение заново.")
             action = self.orders.accept if command == "/accept" else self.orders.decline
             await action(actor, values[0], int(values[1]), key)
             await self.order_card(actor, values[0], edit_cmid)
@@ -604,13 +606,13 @@ class Router:
             await self.order_card(actor, argument.strip(), edit_cmid)
         elif command in {"/online", "/offline"}:
             await self.driver.availability(actor, command == "/online", key)
-            await self.say(peer, "Вы на линии" if command == "/online" else "Вы не на линии")
+            await self.say(peer, "Вы на линии" if command == "/online" else "Вы не на линии.")
         elif command == "/stats":
             data = await self.driver.statistics(actor)
             await self.say(
                 peer,
-                f"Заказов: {data['orders']}. Завершено: {data['completed']}. "
-                f"Активных: {data['active']}. Выручка: {money(data['revenue'])}.",
+                f"Заказов: {data['orders']}.\n\nЗавершено: {data['completed']}.\n\n"
+                f"Активных: {data['active']}.\n\nВыручка: {money(data['revenue'])}.",
             )
         elif command == "/journal":
             data = await export_journal(self.orders.work, actor, self.timezone)
@@ -626,15 +628,15 @@ class Router:
         elif command in {"/tariffs", "/about"}:
             profile = await self.settings.get()
             if not profile:
-                raise ValueError("Перевозчик ещё не завершил настройку")
+                raise ValueError("Перевозчик ещё не завершил настройку.")
             if command == "/tariffs":
                 tariff = Tariff(**profile["tariff"])
                 await self.say(
                     peer,
-                    f"Подача: {money(tariff.base_fare)}. Километр: "
-                    f"{money(tariff.price_per_km)}. Минимум: {money(tariff.minimum_fare)}. "
-                    f"Коэффициент: {tariff.route_factor}. "
-                    "Оценка приблизительная. Итоговая цена согласовывается обеими сторонами.",
+                    f"Подача: {money(tariff.base_fare)}.\n\nКилометр: "
+                    f"{money(tariff.price_per_km)}.\n\nМинимум: {money(tariff.minimum_fare)}.\n\n"
+                    f"Коэффициент: {tariff.route_factor}.\n\n"
+                    "Оценка приблизительная.\n\nИтоговая цена согласовывается обеими сторонами.",
                 )
             else:
                 await self.say(peer, self.carrier_information(profile))
@@ -642,7 +644,7 @@ class Router:
             rating, count = await self.passengers.rating()
             await self.say(
                 peer,
-                f"Средняя оценка: {rating:.2f}; оценок: {count}"
+                f"Средняя оценка: {rating:.2f}. Оценок: {count}"
                 if rating is not None
                 else "Оценок пока нет",
             )
@@ -668,7 +670,7 @@ class Router:
         elif command == "/review":
             order = await self.orders.get(actor, argument.strip())
             if order.state != State.COMPLETED or order.passenger_id != actor.user_id:
-                raise ValueError("Оценка доступна пассажиру завершённой поездки")
+                raise ValueError("Оценка доступна пассажиру завершённой поездки.")
             consent = await self.passengers.review_consent(actor, order.id)
             self.dialogs[peer] = Dialog(
                 "review_consent", data={"order_id": order.id, "hash": consent["hash"]}
@@ -687,13 +689,13 @@ class Router:
         elif command == "/moderate":
             values = argument.split(maxsplit=1)
             if len(values) != 2:
-                raise ValueError("Выберите запись кнопкой и укажите основание")
+                raise ValueError("Выберите запись кнопкой и укажите основание.")
             await self.passengers.moderate(actor, values[0], values[1], key)
-            await self.say(peer, "Отзыв скрыт, основание зафиксировано")
+            await self.say(peer, "Отзыв скрыт, основание зафиксировано.")
         elif command == "/remove_review":
             values = argument.split(maxsplit=1)
             if len(values) != 2:
-                raise ValueError("Выберите запись кнопкой и укажите основание")
+                raise ValueError("Выберите запись кнопкой и укажите основание.")
             await self.privacy.remove_review(actor, values[0], values[1], key)
             await self.backups.maintain()
             await self.say(
@@ -705,7 +707,7 @@ class Router:
             actor.require_owner()
             await self.say(
                 peer,
-                "Настройки. Выберите действие:",
+                "Настройки. Выберите действие.",
                 text_menu([*SETTINGS_ACTIONS, ("Назад", "/menu")]),
             )
         elif command == "/activate":
@@ -713,13 +715,13 @@ class Router:
             await self.activation_prompt(peer)
         elif command == "/slot":
             await self.settings.update(actor, "slot_minutes", {"value": int(argument)}, key)
-            await self.say(peer, "Слот по умолчанию обновлён; подтверждённые слоты не изменены")
+            await self.say(peer, "Слот по умолчанию обновлён. Подтверждённые слоты не изменены.")
         elif command == "/retention":
             actor.require_owner()
             months = int(argument)
             if not 6 <= months <= 120:
                 raise ValueError(
-                    "Срок: от 6 до 120 календарных месяцев; учитывайте законные основания"
+                    "Срок: от 6 до 120 календарных месяцев. Учитывайте законные основания."
                 )
             async with self.orders.work() as work:
                 if not await work.seen(key):
@@ -732,8 +734,8 @@ class Router:
             actor.require_owner()
             await self.say(
                 peer,
-                f"Не доставлено окончательно: {await self.outbox.failures()}. "
-                "Проверьте разрешения сообщества и связь; актуальные заказы доступны в меню.",
+                f"Не доставлено окончательно: {await self.outbox.failures()}.\n\n"
+                "Проверьте разрешения сообщества и связь.\n\nАктуальные заказы доступны в меню.",
                 inline([("Заказы", "/orders")]),
             )
         elif command == "/privacy":
@@ -743,9 +745,9 @@ class Router:
             contact = (profile or {}).get("carrier", {}).get("phone", "не настроен")
             await self.say(
                 peer,
-                f"Обращения: {contact}. Выберите действие ниже.\n"
-                "Удаление сообщения VK не отменяет заказ. Для отмены откройте «Мои поездки», "
-                "выберите заказ и нажмите «Отменить заказ». Обязательные сведения и данные "
+                f"Обращения: {contact}.\n\nВыберите действие ниже.\n\n"
+                "Удаление сообщения VK не отменяет заказ.\n\nДля отмены откройте «Мои поездки», "
+                "выберите заказ и нажмите «Отменить заказ».\n\nОбязательные сведения и данные "
                 "по претензиям могут сохраняться на законном основании.",
                 inline(PRIVACY_ACTIONS),
             )
@@ -771,20 +773,20 @@ class Router:
         elif command == "/resolve":
             values = argument.split(maxsplit=1)
             if len(values) != 2:
-                raise ValueError("Выберите запись кнопкой и укажите основание")
+                raise ValueError("Выберите запись кнопкой и укажите основание.")
             await self.privacy.resolve(actor, values[0], values[1], key)
             await self.say(peer, "Результат обращения зарегистрирован")
         elif command in {"/hold", "/unhold", "/correction"}:
             values = argument.split(maxsplit=1)
             if len(values) != 2:
-                raise ValueError("Укажите номер заказа и основание")
+                raise ValueError("Укажите номер заказа и основание.")
             if command == "/correction":
                 await self.orders.correction(actor, values[0], values[1], key)
             else:
                 await self.orders.legal_hold(actor, values[0], command == "/hold", values[1], key)
             await self.say(peer, "Действие зафиксировано")
         else:
-            await self.say(peer, "Выберите действие в меню", menu(owner))
+            await self.say(peer, "Выберите действие в меню.", menu(owner))
 
     async def dialog(self, actor: Actor, text: str, geo: Coordinates | None, key: str) -> None:
         peer = actor.platform_id
@@ -805,7 +807,7 @@ class Router:
             await self.say(peer, "Выберите следующее действие.", menu(actor.role == Role.OWNER))
         elif dialog.kind == "activation":
             if text.casefold() != "подтверждаю":
-                raise ValueError("Нажмите «Подтверждаю» либо «Отмена» для выхода")
+                raise ValueError("Нажмите «Подтверждаю» либо «Отмена» для выхода.")
             await self.settings.activate(actor, dialog.data["digest"], key)
             self.dialogs.pop(peer, None)
             await self.say(
@@ -817,12 +819,12 @@ class Router:
                 await self.say(peer, "Отзыв пропущен. Это не влияет на перевозки.", menu(False))
                 return
             if text.casefold() != "согласен, оставить отзыв":
-                raise ValueError("Отправьте «Согласен, оставить отзыв» или «Пропустить»")
+                raise ValueError("Отправьте «Согласен, оставить отзыв» или «Пропустить».")
             await self.passengers.consent(actor, dialog.data["order_id"], dialog.data["hash"], key)
             self.dialogs[peer] = Dialog("review", data={"order_id": dialog.data["order_id"]})
             await self.say(
                 peer,
-                "Оценка от 1 до 5:",
+                "Оценка от 1 до 5.",
                 Keyboard(
                     buttons=[
                         [TextButton(label=str(value)) for value in range(1, 6)],
@@ -845,7 +847,7 @@ class Router:
                 except (ValueError, KeyError, TypeError) as exc:
                     self.dialogs.pop(peer, None)
                     raise ValueError(
-                        f"Настройки не сохранены: {exc}. Повторите ввод через «Настройки»"
+                        f"Настройки не сохранены: {exc}. Повторите ввод через «Настройки»."
                     ) from None
                 self.dialogs.pop(peer, None)
                 await self.say(
@@ -863,7 +865,7 @@ class Router:
         elif dialog.kind == "order":
             if dialog.data.get("save_phone_choice"):
                 if text not in {"Сохранить", "Не сохранять"}:
-                    raise ValueError("Выберите «Сохранить» или «Не сохранять»")
+                    raise ValueError("Выберите «Сохранить» или «Не сохранять».")
                 if text == "Сохранить":
                     await self.passengers.save_phone(actor, dialog.data["phone"])
                 dialog.data.pop("save_phone_choice")
@@ -887,7 +889,7 @@ class Router:
                     await self.say(
                         peer,
                         "Не удалось определить адрес. Повторите запрос "
-                        "или введите адрес вручную.\n\nМосква, Тверская улица, 1",
+                        "или введите адрес вручную.\n\nПример: Москва, Тверская улица, 1",
                         text_menu([("Повторить", "/retry_geo"), ("Отмена", "/menu")]),
                     )
                     return
@@ -939,23 +941,24 @@ class Router:
                 dialog.step = 1
                 await self.say(
                     peer,
-                    "Причина изменения цены (для первого предложения можно «-»):"
-                    "\n\nИзменился маршрут",
+                    "Причина изменения цены (для первого предложения можно «-»)."
+                    "\n\nПример: Изменился маршрут",
                 )
                 return
             if dialog.step == 1:
                 reason = "" if text == "-" else text.strip()
                 if dialog.data["agreed"] and not reason:
-                    raise ValueError("Для изменения согласованной цены обязательна причина")
+                    raise ValueError("Для изменения согласованной цены обязательна причина.")
                 if len(reason) > 500:
-                    raise ValueError("Причина: до 500 символов")
+                    raise ValueError("Причина: до 500 символов.")
                 dialog.data["reason"] = reason
                 order = await self.orders.get(actor, dialog.data["order_id"])
                 if actor.role == Role.OWNER and order.state in {State.PENDING, State.NEGOTIATING}:
                     dialog.step = 2
                     await self.say(
                         peer,
-                        f"Длительность слота в минутах или «-» для {order.slot_minutes}:\n\n60",
+                        f"Длительность слота в минутах или «-» для {order.slot_minutes}."
+                        "\n\nПример: 60",
                     )
                     return
             slot = int(text) if dialog.step == 2 and text != "-" else None
@@ -969,20 +972,21 @@ class Router:
             )
             self.dialogs.pop(peer, None)
             await self.say(
-                peer, "Предложение отправлено второй стороне", menu(actor.role == Role.OWNER)
+                peer, "Предложение отправлено второй стороне.", menu(actor.role == Role.OWNER)
             )
             await self.order_card(actor, dialog.data["order_id"])
         elif dialog.kind == "review":
             if dialog.step == 0:
                 rating = int(text)
                 if not 1 <= rating <= 5:
-                    raise ValueError("Оценка должна быть от 1 до 5")
+                    raise ValueError("Оценка должна быть от 1 до 5.")
                 dialog.data["rating"] = rating
                 dialog.step = 1
                 await self.say(
                     peer,
-                    "Текст отзыва до 2000 символов или «-» без текста. "
-                    "Не указывайте персональные данные других людей:\n\nПоездка прошла хорошо",
+                    "Текст отзыва до 2000 символов или «-» без текста.\n\n"
+                    "Не указывайте персональные данные других людей."
+                    "\n\nПример: Поездка прошла хорошо.",
                 )
             else:
                 await self.passengers.review(

@@ -10,4 +10,4 @@ class Vehicle:
 
     def __post_init__(self) -> None:
         if any(not item.strip() or len(item) > 100 for item in vars(self).values()):
-            raise ValueError("Заполните марку, модель, номер и цвет автомобиля")
+            raise ValueError("Заполните марку, модель, номер и цвет автомобиля.")

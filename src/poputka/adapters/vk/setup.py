@@ -9,10 +9,10 @@ from poputka.domain.phone import normalize_phone
 
 def rubles_to_kopecks(text: str) -> int:
     if not re.fullmatch(r"[0-9]+(?:[.,][0-9]{1,2})?", text):
-        raise ValueError("Укажите сумму в рублях, например 150 или 150,50")
+        raise ValueError("Укажите сумму в рублях.\n\nПример: 150 или 150,50")
     rubles = Decimal(text.replace(",", "."))
     if rubles > 1_000_000:
-        raise ValueError("Сумма не должна превышать 1000000 рублей")
+        raise ValueError("Сумма не должна превышать 1000000 рублей.")
     return int(rubles * 100)
 
 
@@ -33,37 +33,37 @@ def legal_status(text: str) -> str:
     }
     value = aliases.get(text.lower(), text.lower())
     if value not in {"physical", "ip", "organization"}:
-        raise ValueError("Выберите: физлицо, ИП или организация")
+        raise ValueError("Выберите: физлицо, ИП или организация.")
     return value
 
 
 SETUP_FIELDS = [
-    ("carrier", "legal_status", "Статус перевозчика: физлицо, ИП или организация:", legal_status),
-    ("carrier", "name", "Наименование перевозчика / ФИО (для ИП — ФИО без префикса ИП):", str),
+    ("carrier", "legal_status", "Статус перевозчика: физлицо, ИП или организация.", legal_status),
+    ("carrier", "name", "Наименование перевозчика / ФИО (для ИП — ФИО без префикса ИП).", str),
     (
         "carrier",
         "driver_name",
-        "ФИО водителя. Если вы же водитель, отправьте «Я водитель»:",
+        "ФИО водителя. Если вы же водитель, отправьте «Я водитель».",
         str,
     ),
-    ("carrier", "phone", "Телефон перевозчика:", normalize_phone),
-    ("vehicle", "brand", "Марка автомобиля:", str),
-    ("vehicle", "model", "Модель автомобиля:", str),
-    ("vehicle", "plate", "Государственный регистрационный номер:", str),
-    ("vehicle", "color", "Цвет автомобиля:", str),
-    ("carrier", "schedule_start", "Начало рабочего дня ЧЧ:ММ (местное время):", str),
-    ("carrier", "schedule_end", "Конец рабочего дня ЧЧ:ММ (равные значения — круглосуточно):", str),
-    ("area", "center", "Отправьте геопозицию центра зоны обслуживания:", str),
-    ("area", "radius_km", "Радиус зоны обслуживания в километрах:", float),
+    ("carrier", "phone", "Телефон перевозчика.", normalize_phone),
+    ("vehicle", "brand", "Марка автомобиля.", str),
+    ("vehicle", "model", "Модель автомобиля.", str),
+    ("vehicle", "plate", "Государственный регистрационный номер.", str),
+    ("vehicle", "color", "Цвет автомобиля.", str),
+    ("carrier", "schedule_start", "Начало рабочего дня ЧЧ:ММ (местное время).", str),
+    ("carrier", "schedule_end", "Конец рабочего дня ЧЧ:ММ (равные значения — круглосуточно).", str),
+    ("area", "center", "Отправьте геопозицию центра зоны обслуживания.", str),
+    ("area", "radius_km", "Радиус зоны обслуживания в километрах.", float),
     (
         "tariff",
         "base_fare",
-        "Стоимость подачи в рублях (например 150 или 150,50):",
+        "Стоимость подачи в рублях.",
         rubles_to_kopecks,
     ),
-    ("tariff", "price_per_km", "Стоимость километра в рублях:", rubles_to_kopecks),
-    ("tariff", "minimum_fare", "Минимальная стоимость в рублях:", rubles_to_kopecks),
-    ("tariff", "route_factor", "Коэффициент непрямолинейности маршрута (например 1.3):", str),
+    ("tariff", "price_per_km", "Стоимость километра в рублях.", rubles_to_kopecks),
+    ("tariff", "minimum_fare", "Минимальная стоимость в рублях.", rubles_to_kopecks),
+    ("tariff", "route_factor", "Коэффициент непрямолинейности маршрута.", str),
 ]
 
 
@@ -80,16 +80,16 @@ def collect_setup(dialog: Dialog, text: str, geo: Coordinates | None = None) -> 
     section, name, _, convert = fields[dialog.step]
     if section == "area" and name == "center":
         if geo is None:
-            raise ValueError("Отправьте геопозицию VK кнопкой или через вложения сообщения")
+            raise ValueError("Отправьте геопозицию VK кнопкой или через вложения сообщения.")
         area = dialog.data.setdefault("profile", {}).setdefault("area", {})
         area.update(latitude=geo.latitude, longitude=geo.longitude)
     else:
         if not text.strip() or len(text) > 1000:
-            raise ValueError("Укажите значение до 1000 символов")
+            raise ValueError("Укажите значение до 1000 символов.")
         try:
             value = convert(text.strip())
         except ValueError:
-            raise ValueError("Некорректное значение; повторите ввод") from None
+            raise ValueError("Некорректное значение. Повторите ввод.") from None
         carrier = dialog.data.setdefault("profile", {}).setdefault("carrier", {})
         if (
             section == "carrier"
@@ -97,7 +97,7 @@ def collect_setup(dialog: Dialog, text: str, geo: Coordinates | None = None) -> 
             and value.lower() in {"я водитель", "я же водитель"}
         ):
             if carrier.get("legal_status") == "organization":
-                raise ValueError("Для организации укажите ФИО водителя")
+                raise ValueError("Для организации укажите ФИО водителя.")
             value = carrier["name"]
         dialog.data["profile"].setdefault(section, {})[name] = value
     dialog.step += 1
