@@ -1,5 +1,6 @@
 import hashlib
 from collections.abc import Callable
+from uuid import uuid4
 
 from poputka.application.ports import WorkFactory, WorkPort
 from poputka.application.settings_service import require_profile
@@ -38,43 +39,57 @@ class PassengerService:
     async def save_phone(self, actor: Actor, phone: str | None) -> None:
         actor.require_private()
         async with self.work() as work:
-            await work.save_phone(actor.user_id, normalize_phone(phone) if phone else None)
+            normalized = None if phone is None else normalize_phone(phone)
+            await work.save_phone(actor.user_id, normalized)
+            await work.event(
+                f"phone:{uuid4()}",
+                "SAVED_PHONE_UPDATED" if normalized is not None else "SAVED_PHONE_CLEARED",
+                actor.user_id,
+                None,
+                {},
+            )
 
     async def review(self, actor: Actor, order_id: str, rating: int, text: str, key: str) -> None:
         actor.require_private()
         async with self.work() as work:
             order = await work.get_order(order_id)
-            if order.passenger_id != actor.user_id or order.state != State.COMPLETED:
+            if (
+                actor.role != Role.PASSENGER
+                or order.passenger_id != actor.user_id
+                or order.state != State.COMPLETED
+            ):
                 raise ValueError("Отзыв доступен только пассажиру завершённой поездки.")
             if await work.seen(key):
                 return
-            if any(event["kind"] == "REVIEW_ERASED" for event in await work.events(order_id)):
-                raise ValueError(
-                    "Отзыв был удалён. Повторное размещение требует обращения к перевозчику."
-                )
-            consents = [
-                event
-                for event in await work.events(order_id)
-                if event["kind"] == "REVIEW_CONSENT_GIVEN"
-            ]
-            if not consents or consents[-1]["data"].get("passenger_id") != actor.user_id:
-                raise ValueError(
-                    "Сначала подтвердите согласие кнопкой «Оставить отзыв» в карточке поездки."
-                )
+            consent = None
+            for event in await work.events(order_id):
+                if event["kind"] == "REVIEW_ERASED":
+                    consent = None
+                elif event["kind"] == "REVIEW_CONSENT_GIVEN":
+                    consent = event["data"]
+            if not consent or consent.get("passenger_id") != actor.user_id:
+                raise ValueError("Сначала подтвердите согласие на публикацию отзыва.")
+            current = await self._consent(work, order_id)
+            if consent["hash"] != current["hash"]:
+                raise ValueError("Условия изменились.\n\nПовторно нажмите «Оставить отзыв».")
             await work.save_review(Review(order_id, actor.user_id, rating, text.strip()))
             await work.event(
                 key,
                 "REVIEW_UPDATED",
                 actor.user_id,
                 order_id,
-                {"consent_hash": consents[-1]["data"]["hash"]},
+                {"consent_hash": consent["hash"]},
             )
 
     async def review_consent(self, actor: Actor, order_id: str) -> dict:
         actor.require_private()
         async with self.work() as work:
             order = await work.get_order(order_id)
-            if order.passenger_id != actor.user_id or order.state != State.COMPLETED:
+            if (
+                actor.role != Role.PASSENGER
+                or order.passenger_id != actor.user_id
+                or order.state != State.COMPLETED
+            ):
                 raise ValueError("Согласие доступно пассажиру завершённой поездки.")
             return await self._consent(work, order_id)
 
@@ -84,29 +99,44 @@ class PassengerService:
         months = (await work.setting("retention", {"months": 6}))["months"]
         status = {"physical": "физическое лицо", "ip": "ИП", "organization": "организация"}
         text = (
-            f"Отдельное добровольное согласие на обработку оценки и отзыва.\n\n"
+            "Отдельное согласие на обработку оценки и текста отзыва, "
+            "разрешённых для распространения.\n\n"
             f"Оператор: {carrier['name']} ({status[carrier['legal_status']]}), "
             f"телефон {carrier['phone']}.\n\n"
             f"Я разрешаю обрабатывать мою оценку, текст отзыва, связь с заказом {order_id} "
             "и идентификатором пользователя для обратной связи и расчёта рейтинга: "
             "собирать, записывать, хранить, уточнять, использовать и удалять автоматизированно.\n\n"
-            "Доступ к тексту имеет перевозчик.\n\nДругим пассажирам показываются только "
-            "средняя оценка и количество оценок.\n\nПубликация текста не разрешается.\n\n"
+            "Разрешаю публиковать оценку и введённый мной текст отзыва в разделе «Отзывы» "
+            "для всех пользователей бота.\n\nИмя, телефон, идентификатор пользователя "
+            "и номер заказа не публикуются.\n\n"
+            "Разрешён доступ к опубликованным оценке и тексту. Передачу и обработку "
+            "этих данных другими лицами за пределами такого доступа не разрешаю.\n\n"
+            "Не указывайте в тексте имена, телефоны и другие персональные данные.\n\n"
+            "Перевозчик может скрыть текст; оценка продолжает учитываться в рейтинге.\n\n"
             f"Срок — до удаления соответствующего заказа: {months} календарных месяцев "
             "после закрытия.\n\n"
             "При законном сохранении по претензии — до окончания его основания.\n\n"
             "Отозвать согласие и удалить отзыв можно кнопкой «Удалить свой отзыв» "
-            "в разделе «Мои персональные данные» "
+            "в карточке заказа или разделе «Мои персональные данные» "
             "или обратиться по телефону оператора.\n\nОтказ не влияет на перевозки.\n\n"
             "Доказательство согласия сохраняется с историей заказа в обоснованный срок.\n\n"
             f"{self.format_link(documents['privacy_policy_url'], 'Политика обработки данных')}\n"
-            f"{self.format_link(documents['carrier_info_url'], 'Сведения об операторе')}\n"
+            f"{self.format_link(documents['carrier_info_url'], 'Сведения об операторе')}\n\n"
             "Подтверждаю согласие отдельным действием «Согласен, оставить отзыв»."
         )
+        summary = (
+            "Оценка и отзыв\n\nОценка учитывается в рейтинге. "
+            "Оценка и текст доступны всем пользователям бота без имени, телефона "
+            "и номера заказа.\n\n"
+            "Нажимая «Согласен, оставить отзыв», вы отдельно соглашаетесь на публикацию "
+            "оценки и текста на указанных условиях.\n\n"
+            "Полные условия доступны по кнопке «Условия обработки отзыва»."
+        )
         return {
-            "version": "1",
+            "version": "2",
+            "summary": summary,
             "text": text,
-            "hash": hashlib.sha256(text.encode()).hexdigest(),
+            "hash": hashlib.sha256((summary + "\n\n" + text).encode()).hexdigest(),
             "privacy_policy_url": documents["privacy_policy_url"],
             "carrier_info_url": documents["carrier_info_url"],
         }
@@ -115,15 +145,17 @@ class PassengerService:
         actor.require_private()
         async with self.work() as work:
             order = await work.get_order(order_id)
-            if order.passenger_id != actor.user_id or order.state != State.COMPLETED:
+            if (
+                actor.role != Role.PASSENGER
+                or order.passenger_id != actor.user_id
+                or order.state != State.COMPLETED
+            ):
                 raise ValueError("Согласие доступно пассажиру завершённой поездки.")
             if await work.seen(key):
                 return
-            if any(event["kind"] == "REVIEW_ERASED" for event in await work.events(order_id)):
-                raise ValueError("Согласие отозвано. Повторное размещение — через перевозчика.")
             evidence = await self._consent(work, order_id)
             if evidence["hash"] != expected_hash:
-                raise ValueError("Условия изменились. Повторно нажмите «Оставить отзыв».")
+                raise ValueError("Условия изменились.\n\nПовторно нажмите «Оставить отзыв».")
             await work.event(
                 key,
                 "REVIEW_CONSENT_GIVEN",
@@ -131,6 +163,10 @@ class PassengerService:
                 order_id,
                 {**evidence, "passenger_id": actor.user_id},
             )
+
+    async def public_reviews(self) -> list[dict]:
+        async with self.work() as work:
+            return await work.reviews(public=True)
 
     async def rating(self) -> tuple[float | None, int]:
         async with self.work() as work:

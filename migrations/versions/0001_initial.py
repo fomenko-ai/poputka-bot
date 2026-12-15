@@ -1,4 +1,4 @@
-"""Initial MVP schema snapshot, independent of future model changes."""
+"""Initial schema snapshot, independent of future model changes."""
 
 from alembic import op
 
@@ -13,7 +13,8 @@ def upgrade() -> None:
 CREATE TABLE outbox (
 	id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, 
 	"key" VARCHAR NOT NULL, 
-	recipient INTEGER NOT NULL, 
+	recipient INTEGER NOT NULL,
+	order_id VARCHAR,
 	text VARCHAR NOT NULL, 
 	attempts INTEGER NOT NULL, 
 	next_attempt DATETIME NOT NULL, 
@@ -32,6 +33,7 @@ CREATE TABLE settings (
     op.execute("""
 CREATE TABLE users (
 	id VARCHAR NOT NULL, 
+	saved_phone VARCHAR,
 	PRIMARY KEY (id)
 )
     """)
@@ -85,18 +87,6 @@ CREATE INDEX ix_orders_planned_start ON orders (planned_start)
 CREATE INDEX ix_orders_state ON orders (state)
     """)
     op.execute("""
-CREATE TABLE privacy_requests (
-	id VARCHAR NOT NULL, 
-	user_id VARCHAR NOT NULL, 
-	kind VARCHAR NOT NULL, 
-	created_at DATETIME NOT NULL, 
-	resolved_at DATETIME, 
-	outcome VARCHAR, 
-	PRIMARY KEY (id), 
-	FOREIGN KEY(user_id) REFERENCES users (id)
-)
-    """)
-    op.execute("""
 CREATE TABLE user_identities (
 	id INTEGER NOT NULL, 
 	user_id VARCHAR NOT NULL, 
@@ -114,7 +104,7 @@ CREATE INDEX ix_user_identities_user_id ON user_identities (user_id)
 CREATE TABLE order_events (
 	id INTEGER NOT NULL, 
 	command_key VARCHAR NOT NULL, 
-	order_id VARCHAR, 
+	order_id VARCHAR,
 	actor_id VARCHAR, 
 	kind VARCHAR NOT NULL, 
 	created_at DATETIME NOT NULL, 

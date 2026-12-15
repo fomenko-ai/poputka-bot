@@ -11,6 +11,7 @@ class State(StrEnum):
     PENDING = "PENDING"
     NEGOTIATING = "NEGOTIATING"
     ACCEPTED = "ACCEPTED"
+    EN_ROUTE = "EN_ROUTE"
     ARRIVED = "ARRIVED"
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
@@ -24,6 +25,7 @@ STATUS_LABELS = {
     State.PENDING: "Ожидает ответа водителя",
     State.NEGOTIATING: "Согласование цены",
     State.ACCEPTED: "Подтверждён",
+    State.EN_ROUTE: "Водитель едет к месту подачи",
     State.ARRIVED: "Водитель прибыл",
     State.IN_PROGRESS: "Поездка началась",
     State.COMPLETED: "Завершён",
@@ -34,16 +36,17 @@ STATUS_LABELS = {
 
 
 def status_label(state: str) -> str:
-    return STATUS_LABELS.get(state, "Неизвестный статус")
+    return STATUS_LABELS.get(state, "Неизвестный статус").upper()
 
 
 CLOSED = {State.COMPLETED, State.REJECTED, State.CANCELLED, State.EXPIRED}
-CONFIRMED = {State.ACCEPTED, State.ARRIVED, State.IN_PROGRESS}
+CONFIRMED = {State.ACCEPTED, State.EN_ROUTE, State.ARRIVED, State.IN_PROGRESS}
 TRANSITIONS = {
     State.DRAFT: {State.PENDING, State.CANCELLED},
     State.PENDING: {State.NEGOTIATING, State.REJECTED, State.CANCELLED, State.EXPIRED},
     State.NEGOTIATING: {State.ACCEPTED, State.REJECTED, State.CANCELLED, State.EXPIRED},
-    State.ACCEPTED: {State.ARRIVED, State.CANCELLED},
+    State.ACCEPTED: {State.EN_ROUTE, State.CANCELLED},
+    State.EN_ROUTE: {State.ARRIVED, State.CANCELLED},
     State.ARRIVED: {State.IN_PROGRESS, State.CANCELLED},
     State.IN_PROGRESS: {State.COMPLETED, State.CANCELLED},
 }
@@ -55,7 +58,7 @@ def utcnow() -> datetime:
 
 def valid_slot(minutes: int) -> None:
     if type(minutes) is not int or not 1 <= minutes <= 1440:
-        raise ValueError("Слот должен быть от 1 до 1440 минут.")
+        raise ValueError("Предполагаемая длительность должна быть от 1 до 1440 минут.")
 
 
 @dataclass
@@ -69,7 +72,7 @@ class Order:
     created_at: datetime
     planned_start: datetime
     planned_end: datetime
-    slot_minutes: int = 60
+    slot_minutes: int = 30
     preorder: bool = False
     pickup_lat: float | None = None
     pickup_lon: float | None = None
@@ -158,7 +161,7 @@ class Order:
         if State(self.state) in CLOSED:
             raise ValueError("Заказ закрыт")
         if self.proposed_price is None or version != self.offer_version:
-            raise ValueError("Предложение устарело. Откройте заказ заново.")
+            raise ValueError("Предложение устарело.\n\nОткройте заказ заново.")
         if self.offer_expires_at is None or now >= self.offer_expires_at:
             raise ValueError("Время предложения истекло")
         if (self.proposed_by == self.passenger_id) == (actor.user_id == self.passenger_id):

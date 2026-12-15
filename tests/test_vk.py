@@ -9,6 +9,7 @@ from poputka.adapters.vk.bot import VKNotification
 from poputka.adapters.vk.router import Router
 from poputka.adapters.vk.setup import Dialog
 from poputka.domain.geo import Coordinates
+from poputka.domain.orders import State
 from poputka.infrastructure.outbox import Outbox
 from tests.conftest import Harness
 
@@ -60,7 +61,7 @@ async def vk(harness: Harness) -> tuple[Router, Mock, Context]:
         h.settings,
         h.privacy,
         h.backups,
-        Outbox(h.db, VKNotification(transport)),
+        Outbox(h.db, VKNotification(transport, h.orders)),
         123,
         "Europe/Moscow",
         "estimate",
@@ -75,9 +76,11 @@ async def test_first_interaction_shows_documents_once_and_deduplicates(
     update = incoming(1, "Начать")
     await router.handle(update, context)
     count = bot.send_message.await_count
+    keyboard = bot.send_message.await_args.kwargs["keyboard"]
     assert any(
-        "[https://vk.ru/@example-policy|" in call.args[1]
-        for call in bot.send_message.await_args_list
+        getattr(button, "link", None) == "https://vk.ru/@example-policy"
+        for row in keyboard.buttons
+        for button in row
     )
     await router.handle(update, context)
     assert bot.send_message.await_count == count
@@ -121,6 +124,7 @@ async def test_native_location_keeps_draft_in_ram_until_addresses_are_given(
     harness: Harness,
 ) -> None:
     router, _, context = vk
+    router.geocoder.reverse = AsyncMock(side_effect=ValueError("offline"))
     await router.handle(incoming(1, "Заказать поездку"), context)
     await router.handle(
         incoming(
@@ -230,7 +234,7 @@ async def test_callback_changes_only_clicked_card_and_deduplicates(
     assert call is not None
     assert call.kwargs["conversation_message_id"] == 456
     assert call.args[0] == 2
-    assert "Статус: Отменён" in call.args[1]
+    assert "Статус: ОТМЕНЁН" in call.args[1]
     bot.send_message.assert_not_awaited()
     await router.handle_event(event, context)
     bot.edit_message.assert_awaited_once()
@@ -259,13 +263,15 @@ async def test_price_input_sends_new_card_after_dialog(
     bot.send_message_event_answer = AsyncMock()
     order = await harness.create()
     await router.handle_event(button_event(1, f"/price {order.id}", sender=1), context)
-    assert "350" in bot.send_message.await_args.args[1]
-    for number, text in enumerate(("350", "-", "-"), start=2):
+    assert "330" in bot.send_message.await_args.args[1]
+    bot.edit_message.assert_awaited_once()
+    bot.edit_message.reset_mock()
+    for number, text in enumerate(("350", "Пропустить", "Пропустить"), start=2):
         await router.handle(incoming(number, text, sender=1, peer=1), context)
     bot.edit_message.assert_not_awaited()
     text = bot.send_message.await_args.args[1]
-    assert order.id in text
-    assert "Согласование цены" in text
+    assert order.id[-8:] in text
+    assert "СОГЛАСОВАНИЕ ЦЕНЫ" in text
     assert "350" in text
     assert 1 not in router.dialogs
 
@@ -446,7 +452,6 @@ async def test_initial_owner_setup_ends_with_readiness_confirmation(
         "50",
         "150",
         "30",
-        "200",
         "1.3",
     ]
     for number, text in enumerate(fields, start=2):
@@ -460,3 +465,91 @@ async def test_initial_owner_setup_ends_with_readiness_confirmation(
     assert 1 not in router.dialogs
     assert await harness.settings.ready()
     assert "Подтверждение сохранено" in bot.send_message.await_args.args[1]
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_old_dialog_reply_button_opens_menu_without_changing_data(
+    vk: tuple[Router, Mock, Context], harness: Harness, replaced: bool
+) -> None:
+    router, bot, context = vk
+    order = await harness.complete()
+    await router.handle(incoming(1, "/review " + order.id), context)
+    keyboard = bot.send_message.await_args.kwargs["keyboard"]
+    payload = keyboard.buttons[0][0].payload
+    assert isinstance(payload, dict)
+    assert payload["dialog"] == router.dialogs[2].token
+    if replaced:
+        await router.handle(incoming(2, "/new"), context)
+    else:
+        router.dialogs[2].touched -= 86401
+    await router.handle(incoming(3, "", payload=json.dumps(payload)), context)
+    assert 2 not in router.dialogs
+    assert await harness.passengers.rating() == (None, 0)
+    assert (
+        bot.send_message.await_args.args[1] == "Время для изменения истекло.\n\nВыберите команду."
+    )
+    async with harness.db.work() as work:
+        assert not any(
+            event["kind"] == "REVIEW_CONSENT_GIVEN" for event in await work.events(order.id)
+        )
+
+
+async def test_old_callback_does_not_continue_new_dialog(vk: tuple[Router, Mock, Context]) -> None:
+    router, bot, context = vk
+    bot.send_message_event_answer = AsyncMock()
+    router.dialogs[2] = Dialog("order")
+    event = button_event(1, "/back")
+    assert event.message_event is not None
+    event.message_event.payload = {"command": "/back", "dialog": "old-dialog"}
+    await router.handle_event(event, context)
+    assert 2 not in router.dialogs
+    assert (
+        bot.send_message.await_args.args[1] == "Время для изменения истекло.\n\nВыберите команду."
+    )
+    bot.send_message_event_answer.assert_awaited_once()
+
+
+async def test_review_terms_keep_dialog_and_current_consent_button_works(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    router, bot, context = vk
+    order = await harness.complete()
+    await router.handle(incoming(1, "/review " + order.id), context)
+    dialog = router.dialogs[2]
+    keyboard = bot.send_message.await_args.kwargs["keyboard"]
+    terms = keyboard.buttons[1][0].payload
+    consent = keyboard.buttons[0][0].payload
+    await router.handle(incoming(2, "", payload=json.dumps(terms)), context)
+    assert router.dialogs[2] is dialog
+    assert "Оператор:" in bot.send_message.await_args.args[1]
+    await router.handle(incoming(3, "", payload=json.dumps(consent)), context)
+    assert router.dialogs[2].kind == "review"
+    await router.handle(incoming(4, "5"), context)
+    keyboard = bot.send_message.await_args.kwargs["keyboard"]
+    skip = next(
+        button.payload
+        for row in keyboard.buttons
+        for button in row
+        if getattr(button, "label", "") == "Пропустить"
+    )
+    await router.handle(incoming(5, "", payload=json.dumps(skip)), context)
+    assert await harness.passengers.public_reviews() == [{"rating": 5, "text": "", "hidden": False}]
+
+
+async def test_notification_renders_current_actions_and_full_id_on_registration_only(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    router, bot, context = vk
+    for number, text in enumerate(
+        ("/new", "Первая, 1", "Вторая, 2", "89991234567", "Не сохранять", "Нет"), start=1
+    ):
+        await router.handle(incoming(number, text), context)
+    order = (await harness.orders.list_orders(harness.passenger))[0]
+    messages = [call.args[1] for call in bot.send_message.await_args_list]
+    assert f"Заявка {order.id} зарегистрирована." in messages
+    assert any(order.id[-8:] in message and order.id not in message for message in messages)
+    await harness.orders.transition(harness.owner, order.id, State.REJECTED, "reject")
+    notification = VKNotification(cast(Bot, bot), harness.orders)
+    await notification.send(2, "Уведомление", 123, order.id)
+    keyboard = bot.send_message.await_args.kwargs["keyboard"]
+    assert not keyboard.buttons

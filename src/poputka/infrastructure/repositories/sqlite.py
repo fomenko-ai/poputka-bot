@@ -11,7 +11,6 @@ from poputka.infrastructure.database.models import (
     IdentityRow,
     OrderRow,
     OutboxRow,
-    PrivacyRequestRow,
     ReviewRow,
     SettingRow,
     UserRow,
@@ -97,8 +96,14 @@ class SQLiteWork:
             )
         )
 
-    async def notify(self, key: str, recipient: int, text: str) -> None:
-        self.session.add(OutboxRow(key=key, recipient=recipient, text=text, next_attempt=utcnow()))
+    async def notify(
+        self, key: str, recipient: int, text: str, order_id: str | None = None
+    ) -> None:
+        self.session.add(
+            OutboxRow(
+                key=key, recipient=recipient, text=text, order_id=order_id, next_attempt=utcnow()
+            )
+        )
 
     async def setting(self, key: str, default: dict) -> dict:
         row = await self.session.get(SettingRow, key)
@@ -109,12 +114,21 @@ class SQLiteWork:
 
     async def save_review(self, review: Review) -> None:
         existing = await self.session.get(ReviewRow, review.order_id)
-        if existing and existing.hidden:
-            raise ValueError("Изменение скрытого отзыва требует обращения к перевозчику.")
-        await self.session.merge(ReviewRow(**asdict(review), hidden=False))
+        if existing:
+            if existing.passenger_id != review.passenger_id:
+                raise ValueError("Изменить отзыв может только его автор.")
+            existing.rating = review.rating
+            existing.text = review.text
+        else:
+            self.session.add(ReviewRow(**asdict(review), hidden=False))
 
     async def reviews(self, public: bool = False) -> list[dict]:
-        rows = await self.session.scalars(select(ReviewRow))
+        rows = await self.session.scalars(select(ReviewRow).order_by(ReviewRow.order_id))
+        if public:
+            return [
+                {"rating": row.rating, "text": "" if row.hidden else row.text, "hidden": row.hidden}
+                for row in rows
+            ]
         return [
             {
                 "order_id": row.order_id,
@@ -124,15 +138,19 @@ class SQLiteWork:
                 "hidden": row.hidden,
             }
             for row in rows
-            if not public or not row.hidden
         ]
+
+    async def has_review(self, passenger_id: str, order_id: str | None = None) -> bool:
+        query = select(ReviewRow.order_id).where(ReviewRow.passenger_id == passenger_id)
+        if order_id is not None:
+            query = query.where(ReviewRow.order_id == order_id)
+        return await self.session.scalar(query.limit(1)) is not None
 
     async def moderate_review(self, order_id: str, reason: str) -> None:
         row = await self.session.get(ReviewRow, order_id)
         if row is None:
             raise ValueError("Отзыв не найден")
         row.hidden = True
-        row.text = ""
         row.moderation_reason = reason
 
     async def delete_review(self, order_id: str) -> None:
@@ -145,27 +163,3 @@ class SQLiteWork:
         return [
             {"kind": row.kind, "at": row.created_at.isoformat(), "data": row.data} for row in rows
         ]
-
-    async def privacy_request(self, user_id: str, kind: str) -> str:
-        request_id = str(uuid4())
-        self.session.add(
-            PrivacyRequestRow(
-                id=request_id,
-                user_id=user_id,
-                kind=kind,
-                created_at=utcnow(),
-            )
-        )
-        return request_id
-
-    async def privacy_requests(self) -> list[dict]:
-        rows = await self.session.scalars(
-            select(PrivacyRequestRow).where(PrivacyRequestRow.resolved_at.is_(None))
-        )
-        return [{"id": row.id, "user_id": row.user_id, "kind": row.kind} for row in rows]
-
-    async def resolve_request(self, request_id: str, outcome: str) -> None:
-        row = await self.session.get(PrivacyRequestRow, request_id)
-        if row is None or row.resolved_at is not None:
-            raise ValueError("Обращение не найдено или уже закрыто.")
-        row.outcome, row.resolved_at = outcome, utcnow()

@@ -1,12 +1,19 @@
+from poputka.application.order_text import local_time, order_number
 from poputka.application.ports import WorkFactory
 from poputka.domain.orders import State, utcnow
 
 
-async def warn_conflicts(work_factory: WorkFactory, owner_id: int) -> None:
+async def warn_conflicts(
+    work_factory: WorkFactory, owner_id: int, timezone: str = "Europe/Moscow"
+) -> None:
     now = utcnow()
     async with work_factory() as work:
         orders = await work.orders()
-        active = [item for item in orders if item.state in {State.ARRIVED, State.IN_PROGRESS}]
+        active = [
+            item
+            for item in orders
+            if item.state in {State.EN_ROUTE, State.ARRIVED, State.IN_PROGRESS}
+        ]
         for current in active:
             for future in orders:
                 if future.id == current.id or not future.preorder or future.state != State.ACCEPTED:
@@ -21,6 +28,8 @@ async def warn_conflicts(work_factory: WorkFactory, owner_id: int) -> None:
                         await work.notify(
                             key,
                             owner_id,
-                            f"Поездка {current.id} затянулась. Возможен конфликт "
-                            f"с предзаказом {future.id}: {future.planned_start.isoformat()}",
+                            f"Поездка {order_number(current.id)} затянулась.\n\nВозможен конфликт "
+                            f"с предзаказом {order_number(future.id)}: "
+                            f"{local_time(future.planned_start, timezone)}",
+                            future.id,
                         )

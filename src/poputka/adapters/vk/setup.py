@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from time import monotonic
+from uuid import uuid4
 
 from poputka.domain.geo import Coordinates
 from poputka.domain.phone import normalize_phone
@@ -22,6 +23,7 @@ class Dialog:
     step: int = 0
     data: dict = field(default_factory=dict)
     touched: float = field(default_factory=monotonic)
+    token: str = field(default_factory=lambda: uuid4().hex)
 
 
 def legal_status(text: str) -> str:
@@ -62,8 +64,15 @@ SETUP_FIELDS = [
         rubles_to_kopecks,
     ),
     ("tariff", "price_per_km", "Стоимость километра в рублях.", rubles_to_kopecks),
-    ("tariff", "minimum_fare", "Минимальная стоимость в рублях.", rubles_to_kopecks),
-    ("tariff", "route_factor", "Коэффициент непрямолинейности маршрута.", str),
+    (
+        "tariff",
+        "route_factor",
+        "Коэффициент непрямолинейности маршрута — множитель для приблизительного расчёта "
+        "расстояния по дорогам.\n\nНапример: 1.3\n\n"
+        "При коэффициенте 1.3 расстояние 10 км по прямой "
+        "будет учтено как 13 км при расчёте стоимости.",
+        str,
+    ),
 ]
 
 
@@ -80,7 +89,7 @@ def collect_setup(dialog: Dialog, text: str, geo: Coordinates | None = None) -> 
     section, name, _, convert = fields[dialog.step]
     if section == "area" and name == "center":
         if geo is None:
-            raise ValueError("Отправьте геопозицию VK кнопкой или через вложения сообщения.")
+            raise ValueError("Отправьте геопозицию ВК кнопкой или через вложения сообщения.")
         area = dialog.data.setdefault("profile", {}).setdefault("area", {})
         area.update(latitude=geo.latitude, longitude=geo.longitude)
     else:
@@ -89,7 +98,7 @@ def collect_setup(dialog: Dialog, text: str, geo: Coordinates | None = None) -> 
         try:
             value = convert(text.strip())
         except ValueError:
-            raise ValueError("Некорректное значение. Повторите ввод.") from None
+            raise ValueError("Некорректное значение.\n\nПовторите ввод.") from None
         carrier = dialog.data.setdefault("profile", {}).setdefault("carrier", {})
         if (
             section == "carrier"
@@ -119,24 +128,16 @@ FIELD_LABELS = {
     "radius_km": "Радиус зоны",
     "base_fare": "Подача",
     "price_per_km": "Цена километра",
-    "minimum_fare": "Минимальная стоимость",
     "route_factor": "Коэффициент маршрута",
 }
 
 SAMPLES = {
-    "legal_status": "ИП",
     "name": "Иванов Иван Иванович",
-    "driver_name": "Иванов Иван Иванович",
-    "phone": "+7 999 123-45-67\n8 999 123-45-67",
-    "brand": "Лада",
-    "model": "Веста",
+    "phone": "\n+79991234567\n89991234567",
     "plate": "А123АА77",
-    "color": "Белый",
     "schedule_start": "08:00",
     "schedule_end": "22:00",
-    "radius_km": "50",
-    "base_fare": "150,50",
-    "price_per_km": "30",
-    "minimum_fare": "200",
-    "route_factor": "1.3",
+    "radius_km": "10",
+    "base_fare": "50 или 50.5",
+    "price_per_km": "50 или 50.5",
 }

@@ -66,7 +66,7 @@ async def export_journal(work_factory: WorkFactory, actor: Actor, timezone: str)
                 stamp(order.arrived_at),
                 stamp(order.planned_end),
                 stamp(order.completed_at),
-                "VK",
+                "ВК",
                 order.passenger_phone,
                 order.requirements,
                 order.agreed_price,

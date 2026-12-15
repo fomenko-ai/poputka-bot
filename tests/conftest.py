@@ -54,7 +54,7 @@ class Harness:
 
     async def complete(self) -> Order:
         order = await self.accept(await self.create())
-        for target in (State.ARRIVED, State.IN_PROGRESS, State.COMPLETED):
+        for target in (State.EN_ROUTE, State.ARRIVED, State.IN_PROGRESS, State.COMPLETED):
             await self.orders.transition(self.owner, order.id, target, str(uuid4()))
         return await self.orders.get(self.passenger, order.id)
 
@@ -107,7 +107,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
             settings,
             passengers,
             driver,
-            PrivacyService(db.work, 1),
+            PrivacyService(db.work),
             Backups(path),
         )
     finally:

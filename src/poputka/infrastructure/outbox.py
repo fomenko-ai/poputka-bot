@@ -34,7 +34,9 @@ class Outbox:
             )
         for row in rows:
             try:
-                await deliver(self.port, row.recipient, row.text, row.id % 2147483647 or 1)
+                await deliver(
+                    self.port, row.recipient, row.text, row.id % 2147483647 or 1, row.order_id
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

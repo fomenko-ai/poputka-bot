@@ -50,13 +50,14 @@ class Backups:
         cutoff = utcnow().timestamp() - timedelta(days=self.keep_days).total_seconds()
         with closing(sqlite3.connect(self.database_path, timeout=10)) as live:
             erased_reviews = live.execute(
-                "SELECT command_key, order_id, created_at, data FROM order_events "
+                "SELECT id, command_key, order_id, created_at, data FROM order_events "
                 "WHERE kind='REVIEW_ERASED'"
             ).fetchall()
-            holds = live.execute(
-                "SELECT id, legal_hold OR passenger_id IN "
-                "(SELECT user_id FROM privacy_requests WHERE resolved_at IS NULL) FROM orders"
+            cleared_phones = live.execute(
+                "SELECT id, command_key, actor_id, created_at FROM order_events "
+                "WHERE kind='SAVED_PHONE_CLEARED' ORDER BY id"
             ).fetchall()
+            holds = live.execute("SELECT id, legal_hold FROM orders").fetchall()
         for path in self.directory.glob("poputka-*.sqlite3"):
             # Pruning changes mtime; calculate retention from the creation time in the filename.
             created_at = datetime.strptime(path.name.split("-")[1], "%Y%m%dT%H%M%S").replace(
@@ -71,8 +72,35 @@ class Backups:
                         "UPDATE orders SET legal_hold=? WHERE id=?",
                         [(hold, order_id) for order_id, hold in holds],
                     )
-                    for command_key, order_id, created_at, data in erased_reviews:
-                        snapshot.execute("DELETE FROM reviews WHERE order_id=?", (order_id,))
+                    for event_id, command_key, user_id, cleared_at in cleared_phones:
+                        # Keep a later phone entered after the deletion request.
+                        updated = snapshot.execute(
+                            "SELECT MAX(id) FROM order_events "
+                            "WHERE actor_id=? AND kind='SAVED_PHONE_UPDATED'",
+                            (user_id,),
+                        ).fetchone()[0]
+                        if updated is None or updated < event_id:
+                            snapshot.execute(
+                                "UPDATE users SET saved_phone=NULL WHERE id=?", (user_id,)
+                            )
+                        if snapshot.execute(
+                            "SELECT 1 FROM users WHERE id=?", (user_id,)
+                        ).fetchone():
+                            snapshot.execute(
+                                "INSERT OR IGNORE INTO order_events "
+                                "(command_key, actor_id, kind, created_at, data) "
+                                "VALUES (?, ?, 'SAVED_PHONE_CLEARED', ?, '{}')",
+                                (command_key, user_id, cleared_at),
+                            )
+                    for event_id, command_key, order_id, created_at, data in erased_reviews:
+                        # A fresh review after renewed consent must survive an older erasure.
+                        updated = snapshot.execute(
+                            "SELECT MAX(id) FROM order_events "
+                            "WHERE order_id=? AND kind='REVIEW_UPDATED'",
+                            (order_id,),
+                        ).fetchone()[0]
+                        if updated is None or updated < event_id:
+                            snapshot.execute("DELETE FROM reviews WHERE order_id=?", (order_id,))
                         if snapshot.execute(
                             "SELECT 1 FROM orders WHERE id=?", (order_id,)
                         ).fetchone():
@@ -86,8 +114,9 @@ class Backups:
 
     async def maintain(self) -> None:
         async with self.lock:
-            await asyncio.to_thread(prune_file, self.database_path)
+            # Propagate released holds before pruning their live order records.
             await asyncio.to_thread(self._maintain)
+            await asyncio.to_thread(prune_file, self.database_path)
 
 
 def restore(source: Path, target: Path) -> None:

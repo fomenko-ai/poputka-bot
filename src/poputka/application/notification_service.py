@@ -7,8 +7,13 @@ from poputka.application.ports import NotificationPort
 logger = logging.getLogger(__name__)
 
 
-async def deliver(port: NotificationPort, recipient: int, text: str, random_id: int) -> None:
-    await port.send(recipient, text, random_id)
+async def deliver(
+    port: NotificationPort, recipient: int, text: str, random_id: int, order_id: str | None = None
+) -> None:
+    if order_id is None:
+        await port.send(recipient, text, random_id)
+    else:
+        await port.send(recipient, text, random_id, order_id)
 
 
 async def periodically(action: Callable[[], Awaitable[object]], seconds: float) -> None:

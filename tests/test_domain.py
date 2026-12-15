@@ -13,14 +13,14 @@ from poputka.domain.tariffs import Tariff
 from poputka.domain.users import Actor, Role
 
 
-@pytest.mark.parametrize(("distance", "expected"), [(0, 15000), (1, 15000), (10, 49000)])
-def test_single_estimate_respects_minimum_and_route_factor(distance: float, expected: int) -> None:
+@pytest.mark.parametrize(("distance", "expected"), [(0, 10000), (1, 13900), (10, 49000)])
+def test_estimate_uses_base_fare_and_route_factor(distance: float, expected: int) -> None:
     assert Tariff(base_fare=10000).estimate(distance) == expected
 
 
 def test_estimate_rounds_half_up_and_can_be_zero() -> None:
-    assert Tariff(base_fare=0, minimum_fare=0, price_per_km=1, route_factor="1.5").estimate(1) == 2
-    assert Tariff(minimum_fare=0, price_per_km=0).estimate(10) == 0
+    assert Tariff(base_fare=0, price_per_km=1, route_factor="1.5").estimate(1) == 2
+    assert Tariff(price_per_km=0).estimate(10) == 0
 
 
 @pytest.mark.parametrize("distance", [-1, float("nan"), float("inf")])
@@ -70,7 +70,6 @@ def test_setup_uses_native_geolocation_and_reuses_driver_name() -> None:
         "50",
         "150",
         "30",
-        "200",
         "1.3",
     ]
     for value in values:
@@ -130,6 +129,7 @@ def test_price_agreement_requires_other_party_and_preserves_old_price() -> None:
     with pytest.raises(ValueError, match="другая сторона"):
         order.accept_offer(owner, 1, now)
     order.accept_offer(passenger, 1, now)
+    order.transition(State.EN_ROUTE, now)
     order.transition(State.ARRIVED, now)
     order.transition(State.IN_PROGRESS, now)
     with pytest.raises(ValueError, match="причину"):
@@ -164,3 +164,25 @@ def test_haversine_uses_geographic_coordinates() -> None:
     assert haversine(Coordinates(0, 0), Coordinates(0, 1)) == pytest.approx(111.195, rel=0.001)
     with pytest.raises(ValueError, match="Широта"):
         Coordinates(91, 0)
+
+
+@pytest.mark.parametrize(
+    ("timezone", "expected"),
+    [
+        ("Europe/Kaliningrad", "02:00 (КЛН)"),
+        ("Europe/Moscow", "03:00 (МСК)"),
+        ("Asia/Yekaterinburg", "05:00 (ЕКБ)"),
+        ("Asia/Kamchatka", "12:00 (КАМЧ)"),
+        ("Asia/Kolkata", "05:30 (UTC+05:30)"),
+    ],
+)
+def test_order_time_uses_configured_timezone(timezone: str, expected: str) -> None:
+    from poputka.application.order_text import local_time
+
+    assert local_time(datetime(2026, 12, 15, tzinfo=UTC), timezone) == f"15.12.2026 в {expected}"
+
+
+def test_vehicle_plate_is_normalized_before_validation() -> None:
+    from poputka.domain.vehicles import Vehicle
+
+    assert Vehicle("Лада", "Веста", "а123аа77", "Белый").plate == "А123АА77"

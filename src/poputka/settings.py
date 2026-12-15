@@ -33,7 +33,7 @@ class VkSettings(BaseModel):
     @classmethod
     def nonblank_token(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().strip():
-            raise ValueError("Укажите токен сообщества VK")
+            raise ValueError("Укажите токен сообщества ВК")
         return value
 
 

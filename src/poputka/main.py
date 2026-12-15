@@ -51,17 +51,18 @@ async def serve(settings: Settings) -> None:
         backups = Backups(settings.database_path, settings.backup_keep_days)
         await backups.maintain()
         bot = Bot(settings.vk.token, api_version="5.199")
-        outbox = Outbox(database, VKNotification(bot))
         documents = settings.carrier.documents
+        orders = OrderService(
+            database.work, settings.vk.owner_id, settings.tz, documents, settings.offer_minutes
+        )
+        outbox = Outbox(database, VKNotification(bot, orders))
         router = Router(
             bot,
-            OrderService(
-                database.work, settings.vk.owner_id, settings.tz, documents, settings.offer_minutes
-            ),
+            orders,
             PassengerService(database.work, settings.vk.owner_id, documents, document_link),
             DriverService(database.work, documents),
             SettingsService(database.work, documents),
-            PrivacyService(database.work, settings.vk.owner_id),
+            PrivacyService(database.work),
             backups,
             outbox,
             settings.vk.group_id,
@@ -78,7 +79,7 @@ async def serve(settings: Settings) -> None:
             await backups.maintain()
 
         async def warnings() -> None:
-            await warn_conflicts(database.work, settings.vk.owner_id)
+            await warn_conflicts(database.work, settings.vk.owner_id, settings.tz)
 
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()

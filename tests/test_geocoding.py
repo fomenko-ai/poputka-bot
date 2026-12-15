@@ -37,3 +37,37 @@ def test_idle_geocoding_cache_can_be_cleared() -> None:
     geocoder.cache[point] = (monotonic() - 3601, "Москва, Арбат, 10")
     geocoder.cleanup()
     assert not geocoder.cache
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        (
+            {
+                "country": "Россия",
+                "state": "Московская область",
+                "city": "Москва",
+                "suburb": "Центр",
+                "road": "Арбат",
+                "house_number": "10",
+            },
+            "Москва, Центр, Арбат, 10",
+        ),
+        (
+            {
+                "state": "Московская область",
+                "county": "Район",
+                "village": "Деревня",
+                "road": "Главная",
+                "house_number": "1",
+            },
+            "Московская область, Район, Деревня, Главная, 1",
+        ),
+        ({"city": "Москва", "suburb": " москва ", "road": "Арбат"}, "Москва, Арбат"),
+        ({"country": "Россия", "road": "Арбат"}, None),
+    ],
+)
+def test_addresses_have_stable_component_order(address: dict, expected: str | None) -> None:
+    from poputka.infrastructure.geocoding import format_address
+
+    assert format_address(address) == expected

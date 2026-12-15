@@ -19,7 +19,7 @@ class DriverService:
                 return
             orders = await work.orders()
             if any(
-                item.state in {State.ARRIVED, State.IN_PROGRESS}
+                item.state in {State.EN_ROUTE, State.ARRIVED, State.IN_PROGRESS}
                 or (item.state == State.ACCEPTED and not item.preorder)
                 for item in orders
             ):

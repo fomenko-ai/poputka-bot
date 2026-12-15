@@ -21,7 +21,7 @@ READINESS_TEXT = (
     "• публикацию сведений о перевозчике, условий и политики обработки данных.\n\n"
     "• выполнение применимых обязанностей перед Роскомнадзором.\n\n"
     "Проверьте доступность и содержание ссылок без авторизации.\n\n"
-    "Подтверждение владельца не является автоматической юридической проверкой."
+    "👉 Подтверждение владельца не является автоматической юридической проверкой."
 )
 
 
@@ -33,11 +33,15 @@ def readiness_digest(profile: dict) -> str:
     ).hexdigest()
 
 
+def current_tariff(profile: dict) -> dict:
+    return {key: value for key, value in profile["tariff"].items() if key != "minimum_fare"}
+
+
 async def require_profile(work: WorkPort, documents: DocumentLinks) -> dict:
     profile = await work.setting("profile", {})
     if not profile:
         raise ValueError("Перевозчик ещё не завершил первоначальную настройку.")
-    return {**profile, "documents": asdict(documents)}
+    return {**profile, "tariff": current_tariff(profile), "documents": asdict(documents)}
 
 
 async def require_setup(work: WorkPort, documents: DocumentLinks) -> dict:
@@ -47,7 +51,7 @@ async def require_setup(work: WorkPort, documents: DocumentLinks) -> dict:
         "profile_hash"
     ) != readiness_digest(profile):
         raise ValueError(
-            "Приём заказов отключён. "
+            "Приём заказов отключён.\n\n"
             "Владелец должен открыть «Настройки» → «Подтвердить готовность»."
         )
     return profile
@@ -56,12 +60,12 @@ async def require_setup(work: WorkPort, documents: DocumentLinks) -> dict:
 def validate_profile(profile: dict) -> dict:
     carrier = Carrier(**profile["carrier"])
     vehicle = Vehicle(**profile["vehicle"])
-    tariff = Tariff(**profile["tariff"])
+    tariff = Tariff(**current_tariff(profile))
     area = profile["area"]
     center = Coordinates(float(area["latitude"]), float(area["longitude"]))
     radius = float(area["radius_km"])
     in_service_area(center, center, radius)
-    slot = profile.get("slot_minutes", 60)
+    slot = profile.get("slot_minutes", 30)
     valid_slot(slot)
     return {
         "carrier": asdict(carrier),
@@ -79,7 +83,11 @@ class SettingsService:
     async def get(self) -> dict:
         async with self.work() as work:
             profile = await work.setting("profile", {})
-            return {**profile, "documents": asdict(self.documents)} if profile else {}
+            return (
+                {**profile, "tariff": current_tariff(profile), "documents": asdict(self.documents)}
+                if profile
+                else {}
+            )
 
     async def configure(self, actor: Actor, profile: dict, key: str) -> None:
         actor.require_owner()

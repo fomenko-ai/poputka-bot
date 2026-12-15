@@ -31,8 +31,7 @@ def prune_connection(connection: sqlite3.Connection, now: datetime | None = None
     cutoff = sql_stamp(add_months(now, -months))
     old = connection.execute(
         """SELECT id FROM orders WHERE closed_at IS NOT NULL AND closed_at < ?
-        AND legal_hold = 0 AND passenger_id NOT IN
-        (SELECT user_id FROM privacy_requests WHERE resolved_at IS NULL)""",
+        AND legal_hold = 0""",
         (cutoff,),
     ).fetchall()
     with connection:
@@ -53,14 +52,9 @@ def prune_connection(connection: sqlite3.Connection, now: datetime | None = None
             "DELETE FROM order_events WHERE order_id IS NULL AND created_at < ?",
             (cutoff,),
         )
-        connection.execute(
-            "DELETE FROM privacy_requests WHERE resolved_at < ?",
-            (cutoff,),
-        )
         connection.execute("""
             DELETE FROM user_identities WHERE user_id NOT IN (SELECT passenger_id FROM orders)
             AND user_id NOT IN (SELECT actor_id FROM order_events WHERE actor_id IS NOT NULL)
-            AND user_id NOT IN (SELECT user_id FROM privacy_requests)
         """)
         connection.execute(
             "DELETE FROM users WHERE id NOT IN (SELECT user_id FROM user_identities)"
