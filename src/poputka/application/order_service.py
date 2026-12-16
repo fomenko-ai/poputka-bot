@@ -4,9 +4,15 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from poputka.application.order_text import CORRECTION_FIELDS, local_time, order_number, route
+from poputka.application.order_text import (
+    CORRECTION_FIELDS,
+    arrival_text,
+    creation_body,
+    local_time,
+    order_number,
+)
 from poputka.application.ports import WorkFactory, WorkPort
-from poputka.application.pricing_service import money
+from poputka.application.pricing_service import estimates, money
 from poputka.application.settings_service import require_setup
 from poputka.domain.carrier import Availability, Carrier
 from poputka.domain.documents import DocumentLinks
@@ -22,6 +28,7 @@ from poputka.domain.orders import (
     valid_slot,
 )
 from poputka.domain.phone import normalize_phone
+from poputka.domain.tariffs import Tariff
 from poputka.domain.users import Actor, Role
 
 
@@ -61,7 +68,13 @@ class OrderService:
         self.documents = documents
 
     async def _notify(
-        self, work: WorkPort, order: Order, key: str, actor: Actor, text: str
+        self,
+        work: WorkPort,
+        order: Order,
+        key: str,
+        actor: Actor,
+        text: str,
+        heading: str = "Заказ",
     ) -> None:
         passenger = await work.platform_id(order.passenger_id)
         for recipient in {passenger, self.owner_id}:
@@ -69,7 +82,7 @@ class OrderService:
                 await work.notify(
                     f"{key}:{recipient}",
                     recipient,
-                    f"Заказ {order_number(order.id)}\n\n{text}",
+                    f"{heading} {order_number(order.id)}\n\n{text}",
                     order.id,
                 )
 
@@ -131,8 +144,10 @@ class OrderService:
                 order,
                 key,
                 actor,
-                f"Статус: {status_label(order.state)}\n\n{route(order)}\n\n"
-                f"Подача: {local_time(start, self.timezone)}",
+                creation_body(
+                    order, self.timezone, estimates(order, Tariff(**profile["tariff"])), True
+                ),
+                heading="🚕 Новый заказ",
             )
             return order
 
@@ -147,8 +162,34 @@ class OrderService:
         async with self.work() as work:
             return await work.orders(None if actor.role == Role.OWNER else actor.user_id)
 
+    @staticmethod
+    def schedule(
+        order: Order,
+        minutes: int,
+        approach_minutes: int | None = None,
+        planned_start: datetime | None = None,
+    ) -> None:
+        valid_slot(minutes)
+        if approach_minutes is not None:
+            if type(approach_minutes) is not int or not 0 <= approach_minutes <= 1440:
+                raise ValueError("Время до точки старта должно быть от 0 до 1440 минут.")
+            if not order.preorder:
+                order.approach_minutes = approach_minutes
+                if planned_start is not None and planned_start.tzinfo is None:
+                    raise ValueError("Время подачи должно содержать часовой пояс.")
+                order.planned_start = planned_start or utcnow() + timedelta(
+                    minutes=approach_minutes
+                )
+        order.slot_minutes = minutes
+        order.planned_end = order.planned_start + timedelta(minutes=minutes)
+
     async def duration_conflicts(
-        self, actor: Actor, order_id: str, minutes: int
+        self,
+        actor: Actor,
+        order_id: str,
+        minutes: int,
+        approach_minutes: int | None = None,
+        planned_start: datetime | None = None,
     ) -> tuple[Order, list[Order]]:
         actor.require_owner()
         valid_slot(minutes)
@@ -156,11 +197,8 @@ class OrderService:
             order = await work.get_order(order_id)
             if order.state not in {State.PENDING, State.NEGOTIATING}:
                 raise ValueError("Длительность задаётся до подтверждения заказа.")
-            candidate = replace(
-                order,
-                slot_minutes=minutes,
-                planned_end=order.planned_start + timedelta(minutes=minutes),
-            )
+            candidate = replace(order)
+            self.schedule(candidate, minutes, approach_minutes, planned_start)
             conflicts = [
                 other
                 for other in await work.orders()
@@ -176,6 +214,8 @@ class OrderService:
         reason: str,
         key: str,
         slot_minutes: int | None = None,
+        approach_minutes: int | None = None,
+        planned_start: datetime | None = None,
     ) -> None:
         async with self.work() as work:
             order = await work.get_order(order_id)
@@ -187,8 +227,7 @@ class OrderService:
                 valid_slot(slot_minutes)
                 if order.state not in {State.PENDING, State.NEGOTIATING}:
                     raise ValueError("Длительность подтверждённого заказа изменять нельзя.")
-                order.slot_minutes = slot_minutes
-                order.planned_end = order.planned_start + timedelta(minutes=slot_minutes)
+                self.schedule(order, slot_minutes, approach_minutes, planned_start)
             order.propose(actor, price, reason, utcnow(), self.offer_minutes)
             await work.save_order(order)
             # Do not archive unconfirmed price negotiations in the order journal.
@@ -202,7 +241,7 @@ class OrderService:
                 actor,
                 f"Предложена цена {money(price)}.\n\n"
                 f"Причина: {reason or 'первичное согласование'}.\n\n"
-                f"План подачи: {local_time(order.planned_start, self.timezone)}.\n\n"
+                f"{arrival_text(order, self.timezone)}\n\n"
                 f"Действует прежняя цена: {money(order.agreed_price)}.\n\n"
                 "Выберите действие.",
             )
@@ -214,6 +253,8 @@ class OrderService:
         version: int,
         key: str,
         slot_minutes: int | None = None,
+        approach_minutes: int | None = None,
+        planned_start: datetime | None = None,
     ) -> None:
         async with self.work() as work:
             order = await work.get_order(order_id)
@@ -225,8 +266,7 @@ class OrderService:
                 valid_slot(slot_minutes)
                 if order.agreed_price is not None:
                     raise ValueError("Длительность подтверждённого заказа изменять нельзя.")
-                order.slot_minutes = slot_minutes
-                order.planned_end = order.planned_start + timedelta(minutes=slot_minutes)
+                self.schedule(order, slot_minutes, approach_minutes, planned_start)
             was_confirmed = order.agreed_price is not None
             now = utcnow()
             change = order.accept_offer(actor, version, now)
@@ -285,6 +325,8 @@ class OrderService:
             if not Carrier(**profile["carrier"]).working_at(planned_at, self.timezone):
                 raise ValueError("Время подачи находится вне рабочего графика.")
             order.planned_start = planned_at
+            if not order.preorder:
+                order.approach_minutes = 0
             order.planned_end = planned_at + timedelta(minutes=order.slot_minutes)
             order.offer_version += 1
             order.clear_offer()

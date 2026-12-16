@@ -67,12 +67,16 @@ def validate_profile(profile: dict) -> dict:
     in_service_area(center, center, radius)
     slot = profile.get("slot_minutes", 30)
     valid_slot(slot)
+    speed = profile.get("average_speed_kmh", 40)
+    if type(speed) is not int or not 1 <= speed <= 200:
+        raise ValueError("Средняя скорость должна быть целым числом от 1 до 200 км/ч.")
     return {
         "carrier": asdict(carrier),
         "vehicle": asdict(vehicle),
         "tariff": asdict(tariff),
         "area": {"latitude": center.latitude, "longitude": center.longitude, "radius_km": radius},
         "slot_minutes": slot,
+        "average_speed_kmh": speed,
     }
 
 
@@ -100,13 +104,20 @@ class SettingsService:
 
     async def update(self, actor: Actor, section: str, values: dict, key: str) -> None:
         actor.require_owner()
-        if section not in {"carrier", "vehicle", "tariff", "area", "slot_minutes"}:
+        if section not in {
+            "carrier",
+            "vehicle",
+            "tariff",
+            "area",
+            "slot_minutes",
+            "average_speed_kmh",
+        }:
             raise ValueError("Неизвестный раздел настроек")
         async with self.work() as work:
             if await work.seen(key):
                 return
             profile = await require_profile(work, self.documents)
-            if section == "slot_minutes":
+            if section in {"slot_minutes", "average_speed_kmh"}:
                 profile[section] = values["value"]
             else:
                 profile[section] = {**profile[section], **values}

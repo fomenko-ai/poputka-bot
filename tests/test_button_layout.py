@@ -30,9 +30,12 @@ def test_inline_layout_counts_spaces_and_isolates_long_labels() -> None:
     keyboard.model_dump_json()
 
 
+@pytest.mark.parametrize("prices", [None, (30000, 45000)])
 @pytest.mark.parametrize("state", list(State))
 @pytest.mark.parametrize("owner", [True, False])
-def test_order_actions_obey_vk_limits_and_label_layout(state: State, owner: bool) -> None:
+def test_order_actions_obey_vk_limits_and_label_layout(
+    state: State, owner: bool, prices: tuple[int, int] | None
+) -> None:
     order = Mock(
         spec=Order,
         id="test-order",
@@ -44,7 +47,8 @@ def test_order_actions_obey_vk_limits_and_label_layout(state: State, owner: bool
         destination=None,
     )
     for page in (0, 1):
-        keyboard = actions(order, owner, "actor", page)
+        keyboard = actions(order, owner, "actor", page, prices=prices)
+        assert len(keyboard.buttons) <= 6
         keyboard.model_dump_json()
         for row in keyboard.buttons:
             assert len(row) <= 2
@@ -146,3 +150,50 @@ def test_author_review_actions_depend_on_existing_review() -> None:
         assert ("Изменить отзыв" in labels) == has_review
         assert ("Оставить отзыв" in labels) != has_review
     assert not actions(order, True, "owner", has_review=True).buttons
+
+
+@pytest.mark.parametrize("storage", [False, True])
+def test_settings_layout_labels_colors_and_back_navigation(storage: bool) -> None:
+    from python_vk_bot.models import ButtonColor
+
+    from poputka.adapters.vk.keyboards import settings_menu
+
+    keyboard = settings_menu(storage)
+    expected = (
+        [
+            ["Резервная копия"],
+            ["Ошибки доставки"],
+            ["Срок хранения"],
+            ["Продлить хранение"],
+            ["Вернуть обычный срок"],
+            ["Юридическое исправление"],
+            ["Назад"],
+        ]
+        if storage
+        else [
+            ["Перевозчик", "Автомобиль"],
+            ["Зона", "Тарифы"],
+            ["Длительность", "Скорость"],
+            ["Хранение заказов"],
+            ["Персональные данные"],
+            ["Подтвердить готовность"],
+            ["Назад"],
+        ]
+    )
+    assert [
+        [button.label for button in row if isinstance(button, TextButton)]
+        for row in keyboard.buttons
+    ] == expected
+    assert len(keyboard.buttons) <= 10
+    for row in keyboard.buttons:
+        for button in row:
+            assert isinstance(button, TextButton)
+            assert button.color == (
+                ButtonColor.POSITIVE
+                if button.label == "Подтвердить готовность"
+                else ButtonColor.SECONDARY
+            )
+    back = keyboard.buttons[-1][0]
+    assert isinstance(back, TextButton)
+    assert back.payload == {"command": "/settings" if storage else "/menu"}
+    keyboard.model_dump_json()

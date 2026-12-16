@@ -67,7 +67,6 @@ async def serve(settings: Settings) -> None:
             outbox,
             settings.vk.group_id,
             settings.tz,
-            settings.pricing_mode,
             Nominatim(settings.nominatim_url, settings.nominatim_user_agent),
         )
         app = Application(bot, settings.vk.group_id)

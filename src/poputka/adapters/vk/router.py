@@ -11,12 +11,12 @@ from poputka.adapters.vk.driver import describe
 from poputka.adapters.vk.keyboards import (
     MAIN_ACTIONS,
     PRIVACY_ACTIONS,
-    SETTINGS_ACTIONS,
     action_color,
     actions,
     controls,
     inline,
     menu,
+    settings_menu,
     text_menu,
 )
 from poputka.adapters.vk.passenger import (
@@ -28,6 +28,7 @@ from poputka.adapters.vk.passenger import (
 )
 from poputka.adapters.vk.setup import FIELD_LABELS, SAMPLES, Dialog, collect_setup, setup_fields
 from poputka.application.driver_service import DriverService
+from poputka.application.duration_service import estimate_duration
 from poputka.application.order_service import OrderService
 from poputka.application.order_text import (
     CORRECTION_FIELDS,
@@ -37,7 +38,7 @@ from poputka.application.order_text import (
     route,
 )
 from poputka.application.passenger_service import PassengerService
-from poputka.application.pricing_service import estimate, money
+from poputka.application.pricing_service import estimate_text, estimates, money
 from poputka.application.settings_service import READINESS_TEXT, SettingsService, readiness_digest
 from poputka.compliance.order_journal import export_journal
 from poputka.compliance.privacy import PrivacyService
@@ -66,13 +67,12 @@ class Router:
         outbox: Outbox,
         group_id: int,
         timezone: str,
-        pricing_mode: str,
         geocoder: Nominatim | None = None,
     ) -> None:
         self.bot, self.orders, self.passengers = bot, orders, passengers
         self.driver, self.settings, self.privacy = driver, settings, privacy
         self.backups, self.outbox = backups, outbox
-        self.group_id, self.timezone, self.pricing_mode = group_id, timezone, pricing_mode
+        self.group_id, self.timezone = group_id, timezone
         self.geocoder = geocoder or Nominatim()
         self.dialogs: dict[int, Dialog] = {}
         self.rates: dict[int, tuple[float, int]] = {}
@@ -90,7 +90,8 @@ class Router:
             dialog.kind == "activation"
             or (dialog.kind == "setup" and bool(dialog.data.get("field")))
             or (
-                dialog.kind == "parameter" and dialog.data.get("command") in {"/slot", "/retention"}
+                dialog.kind == "parameter"
+                and dialog.data.get("command") in {"/slot", "/retention", "/speed"}
             )
         )
         return controls(cancel=not settings_input)
@@ -226,10 +227,17 @@ class Router:
         order_id: str,
         cmid: int | None = None,
         page: int = 0,
+        created: bool = False,
     ) -> None:
         order = await self.orders.get(actor, order_id)
         owner = actor.role == Role.OWNER
         text = describe(order, self.timezone, owner)
+        if created:
+            text = text.replace(
+                f"Заказ {order_number(order.id)}",
+                f"✅ Заказ №{order_number(order.id)} создан",
+                1,
+            )
         additions = corrections_text(await self.orders.corrections(actor, order.id), self.timezone)
         if additions:
             text += "\n\n" + additions
@@ -237,7 +245,13 @@ class Router:
         if not owner and order.state == State.COMPLETED:
             async with self.orders.work() as work:
                 has_review = await work.has_review(actor.user_id, order.id)
-        keyboard = actions(order, owner, actor.user_id, page, has_review=has_review)
+        profile = await self.settings.get()
+        prices = estimates(order, Tariff(**profile["tariff"]))
+        if order.state in {State.PENDING, State.NEGOTIATING}:
+            text += "\n\n" + estimate_text(prices)
+        if created:
+            text += "\n\nЖдем ответа от водителя."
+        keyboard = actions(order, owner, actor.user_id, page, has_review=has_review, prices=prices)
         if cmid is not None and len(text) <= 3500:
             await self.bot.edit_message(
                 actor.platform_id,
@@ -459,7 +473,7 @@ class Router:
             if owner and not await self.settings.get():
                 await self.command(actor, "/setup", key)
             else:
-                await self.say(peer, "Бот активирован.\n\nДобро пожаловать!", self.menu(owner))
+                await self.command(actor, "/menu", key)
             return
         if command == "/retry_geo":
             dialog = self.dialogs.get(peer)
@@ -570,7 +584,11 @@ class Router:
                 dialog.kind = "duration"
                 await self.duration_prompt(peer, dialog)
                 return
-            if dialog.kind == "duration":
+            if dialog.kind == "duration" and "approach_minutes" in dialog.data:
+                dialog.kind = "approach"
+                await self.approach_prompt(peer, dialog)
+                return
+            if dialog.kind in {"duration", "approach"}:
                 self.dialogs.pop(peer, None)
                 await self.order_card(actor, dialog.data["order_id"])
                 return
@@ -648,7 +666,7 @@ class Router:
             self.dialogs[peer] = Dialog("correction", data={"order_id": order.id})
             await self.correction_field_prompt(peer)
             return
-        if command in {"/slot", "/retention"} and not argument:
+        if command in {"/slot", "/retention", "/speed"} and not argument:
             actor.require_owner()
             self.dialogs[peer] = Dialog("parameter", data={"command": command})
             if command == "/retention":
@@ -657,6 +675,13 @@ class Router:
                 prompt = (
                     "Срок хранения закрытых заказов в месяцах.\n\n"
                     f"Текущее значение: {months}\n\nДопустимые значения от 6 до 120."
+                )
+            elif command == "/speed":
+                profile = await self.settings.get()
+                prompt = (
+                    "Средняя скорость для расчёта времени поездки\n\n"
+                    f"Текущее значение: {profile.get('average_speed_kmh', 40)} км/ч\n\n"
+                    "Укажите скорость в км/ч.\nПример: 35"
                 )
             else:
                 prompt = "Предполагаемая длительность заказа по умолчанию в минутах.\n\nПример: 30"
@@ -742,6 +767,27 @@ class Router:
             await self.order_card(
                 actor, values[0], edit_cmid, int(values[1]) if len(values) > 1 else 0
             )
+        elif command == "/estimate":
+            actor.require_owner()
+            values = argument.split()
+            if len(values) != 2 or values[1] not in {"0", "1"}:
+                raise ValueError("Выберите сумму в карточке заказа.")
+            order = await self.orders.get(actor, values[0])
+            if order.state not in {State.PENDING, State.NEGOTIATING}:
+                raise ValueError("Откройте актуальную карточку заказа.")
+            profile = await self.settings.get()
+            prices = estimates(order, Tariff(**profile["tariff"]))
+            if prices is None:
+                raise ValueError("Расчетная стоимость недоступна. Предложите другую сумму.")
+            await self.begin_duration(
+                actor,
+                {
+                    "order_id": order.id,
+                    "price": prices[int(values[1])],
+                    "reason": "",
+                    "action": "offer",
+                },
+            )
         elif command == "/price":
             order = await self.orders.get(actor, argument.strip())
             if order.state in CLOSED:
@@ -809,7 +855,7 @@ class Router:
             await self.order_card(actor, argument.strip(), edit_cmid)
         elif command in {"/online", "/offline"}:
             await self.driver.availability(actor, command == "/online", key)
-            await self.say(peer, "🛞 Вы на линии" if command == "/online" else "🅿️ Вы не на линии.")
+            await self.say(peer, "🛞 Вы на линии" if command == "/online" else "🅿️ Вы не на линии")
         elif command == "/stats":
             data = await self.driver.statistics(actor)
             await self.say(
@@ -838,8 +884,8 @@ class Router:
                     peer,
                     f"Подача: {money(tariff.base_fare)}.\n\nКилометр: "
                     f"{money(tariff.price_per_km)}.\n\n"
-                    f"Коэффициент: {tariff.route_factor}.\n\n"
-                    "Итоговая цена согласовывается обеими сторонами.",
+                    + (f"Коэффициент: {tariff.route_factor}.\n\n" if owner else "")
+                    + "Итоговая цена согласовывается обеими сторонами.",
                 )
             else:
                 await self.say(peer, self.carrier_information(profile))
@@ -900,14 +946,15 @@ class Router:
             )
         elif command == "/settings":
             actor.require_owner()
-            await self.say(
-                peer,
-                "Выберите действие.",
-                text_menu([*SETTINGS_ACTIONS, ("Назад", "/menu")]),
-            )
+            if argument not in {"", "storage"}:
+                raise ValueError("Неизвестный раздел настроек.")
+            await self.say(peer, "Выберите команду.", settings_menu(storage=argument == "storage"))
         elif command == "/activate":
             actor.require_owner()
             await self.activation_prompt(peer)
+        elif command == "/speed":
+            await self.settings.update(actor, "average_speed_kmh", {"value": int(argument)}, key)
+            await self.say(peer, f"Средняя скорость сохранена: {int(argument)} км/ч.")
         elif command == "/slot":
             await self.settings.update(actor, "slot_minutes", {"value": int(argument)}, key)
             await self.say(
@@ -1020,17 +1067,45 @@ class Router:
     async def begin_duration(self, actor: Actor, data: dict) -> None:
         profile = await self.settings.get()
         order = await self.orders.get(actor, data["order_id"])
-        default = order.slot_minutes if order.offer_version else profile.get("slot_minutes", 30)
-        dialog = Dialog("duration", data={**data, "default": default})
+        speed = profile.get("average_speed_kmh", 40)
+        calculated = estimate_duration(order, profile["tariff"]["route_factor"], speed)
+        default = calculated if calculated is not None else profile.get("slot_minutes", 30)
+        dialog = Dialog(
+            "duration" if order.preorder else "approach",
+            data={
+                **data,
+                "default": default,
+                "calculated": calculated is not None,
+                "speed": speed,
+                "approach_default": 10,
+            },
+        )
         self.dialogs[actor.platform_id] = dialog
-        await self.duration_prompt(actor.platform_id, dialog)
+        if order.preorder:
+            await self.duration_prompt(actor.platform_id, dialog)
+        else:
+            await self.approach_prompt(actor.platform_id, dialog)
 
-    async def duration_prompt(self, peer: int, dialog: Dialog) -> None:
+    async def approach_prompt(self, peer: int, dialog: Dialog) -> None:
         await self.say(
             peer,
-            "Предполагаемая длительность заказа\n\n"
-            "Укажите время в минутах для проверки пересечений с другими заказами.\n\n"
-            f"По умолчанию: {dialog.data['default']} минут.",
+            "Предполагаемое время до точки старта\n\n"
+            "Укажите время в минутах.\n\n"
+            f"По умолчанию: {dialog.data['approach_default']} минут.",
+            Keyboard(buttons=[[TextButton(label="Пропустить")], *controls().buttons]),
+        )
+
+    async def duration_prompt(self, peer: int, dialog: Dialog) -> None:
+        detail = (
+            f"По маршруту рассчитано: {dialog.data['default']} минут.\n"
+            f"Средняя скорость: {dialog.data['speed']} км/ч.\n\n"
+            "Укажите время в минутах или оставьте рассчитанное."
+            if dialog.data.get("calculated")
+            else f"Укажите время в минутах.\n\nПо умолчанию: {dialog.data['default']} минут."
+        )
+        await self.say(
+            peer,
+            "Предполагаемая длительность заказа\n\n" + detail,
             Keyboard(buttons=[[TextButton(label="Пропустить")], *controls().buttons]),
         )
 
@@ -1038,12 +1113,17 @@ class Router:
         self, actor: Actor, dialog: Dialog, key: str, confirmed: bool = False
     ) -> None:
         candidate, conflicts = await self.orders.duration_conflicts(
-            actor, dialog.data["order_id"], dialog.data["minutes"]
+            actor,
+            dialog.data["order_id"],
+            dialog.data["minutes"],
+            dialog.data.get("approach_minutes"),
+            dialog.data.get("planned_start"),
         )
         signature = (
             candidate.planned_start,
+            candidate.approach_minutes,
             candidate.slot_minutes,
-            tuple(sorted((o.id, o.planned_start, o.planned_end, o.state) for o in conflicts)),
+            tuple(sorted((o.id, o.busy_start, o.planned_end, o.state) for o in conflicts)),
         )
         if conflicts and (not confirmed or dialog.data.get("conflicts") != signature):
             dialog.kind = "duration_conflict"
@@ -1072,7 +1152,13 @@ class Router:
             return
         if dialog.data["action"] == "accept":
             await self.orders.accept(
-                actor, candidate.id, dialog.data["version"], key, candidate.slot_minutes
+                actor,
+                candidate.id,
+                dialog.data["version"],
+                key,
+                candidate.slot_minutes,
+                candidate.approach_minutes,
+                candidate.planned_start,
             )
             self.dialogs.pop(actor.platform_id, None)
             await self.order_card(actor, candidate.id)
@@ -1081,7 +1167,14 @@ class Router:
 
     async def finish_offer(self, actor: Actor, data: dict, key: str) -> None:
         await self.orders.propose(
-            actor, data["order_id"], data["price"], data["reason"], key, data.get("minutes")
+            actor,
+            data["order_id"],
+            data["price"],
+            data["reason"],
+            key,
+            data.get("minutes"),
+            data.get("approach_minutes"),
+            data.get("planned_start"),
         )
         self.dialogs.pop(actor.platform_id, None)
         await self.say(
@@ -1144,7 +1237,7 @@ class Router:
             command = dialog.data["command"]
             argument = (dialog.data["id"] + " " if "id" in dialog.data else "") + text
             try:
-                if command in {"/slot", "/retention"}:
+                if command in {"/slot", "/retention", "/speed"}:
                     int(text)
             except ValueError:
                 raise ValueError("Укажите целое число") from None
@@ -1267,22 +1360,24 @@ class Router:
             if ready:
                 order = await self.orders.create(actor, new_order(dialog), key)
                 self.dialogs.pop(peer, None)
-                await self.say(
-                    peer,
-                    f"Заявка {order.id} зарегистрирована.",
-                    self.menu(False),
-                )
-                await self.order_card(actor, order.id)
-                if self.pricing_mode == "estimate":
-                    profile = await self.settings.get()
-                    result = estimate(order, Tariff(**profile["tariff"]))
-                    if result is not None:
-                        await self.say(
-                            peer,
-                            f"Ориентировочная стоимость: {money(result)}.",
-                        )
+                await self.order_card(actor, order.id, created=True)
             else:
                 await self.order_input_prompt(actor, dialog)
+        elif dialog.kind == "approach":
+            minutes = (
+                dialog.data["approach_default"]
+                if text == "Пропустить"
+                else self.duration_value(text)
+            )
+            if not 0 <= minutes <= 1440:
+                raise ValueError("Время до точки старта должно быть от 0 до 1440 минут.")
+            dialog.data["approach_minutes"] = minutes
+            dialog.data["approach_default"] = minutes
+            dialog.data["planned_start"] = datetime.now(ZoneInfo(self.timezone)) + timedelta(
+                minutes=minutes
+            )
+            dialog.kind = "duration"
+            await self.duration_prompt(peer, dialog)
         elif dialog.kind == "duration":
             minutes = (
                 dialog.data["default"]

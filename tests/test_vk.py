@@ -64,7 +64,6 @@ async def vk(harness: Harness) -> tuple[Router, Mock, Context]:
         Outbox(h.db, VKNotification(transport, h.orders)),
         123,
         "Europe/Moscow",
-        "estimate",
     )
     return router, bot, cast(Context, Mock(spec=Context))
 
@@ -266,7 +265,7 @@ async def test_price_input_sends_new_card_after_dialog(
     assert "330" in bot.send_message.await_args.args[1]
     bot.edit_message.assert_awaited_once()
     bot.edit_message.reset_mock()
-    for number, text in enumerate(("350", "Пропустить", "Пропустить"), start=2):
+    for number, text in enumerate(("350", "Пропустить", "Пропустить", "Пропустить"), start=2):
         await router.handle(incoming(number, text, sender=1, peer=1), context)
     bot.edit_message.assert_not_awaited()
     text = bot.send_message.await_args.args[1]
@@ -536,7 +535,7 @@ async def test_review_terms_keep_dialog_and_current_consent_button_works(
     assert await harness.passengers.public_reviews() == [{"rating": 5, "text": "", "hidden": False}]
 
 
-async def test_notification_renders_current_actions_and_full_id_on_registration_only(
+async def test_notification_renders_current_actions_and_creation_message(
     vk: tuple[Router, Mock, Context], harness: Harness
 ) -> None:
     router, bot, context = vk
@@ -546,10 +545,239 @@ async def test_notification_renders_current_actions_and_full_id_on_registration_
         await router.handle(incoming(number, text), context)
     order = (await harness.orders.list_orders(harness.passenger))[0]
     messages = [call.args[1] for call in bot.send_message.await_args_list]
-    assert f"Заявка {order.id} зарегистрирована." in messages
+    assert any(
+        message.startswith(f"✅ Заказ №{order.id[-8:]} создан\n\n")
+        and "Расчетная стоимость недоступна\n\nЖдем ответа от водителя." in message
+        for message in messages
+    )
     assert any(order.id[-8:] in message and order.id not in message for message in messages)
     await harness.orders.transition(harness.owner, order.id, State.REJECTED, "reject")
     notification = VKNotification(cast(Bot, bot), harness.orders)
     await notification.send(2, "Уведомление", 123, order.id)
     keyboard = bot.send_message.await_args.kwargs["keyboard"]
     assert not keyboard.buttons
+
+
+@pytest.mark.parametrize("price_index", [0, 1])
+async def test_creation_range_and_quick_offer_require_passenger_agreement(
+    vk: tuple[Router, Mock, Context], harness: Harness, price_index: int
+) -> None:
+    from python_vk_bot.models import ButtonColor, CallbackButton
+
+    from poputka.application.pricing_service import amount, estimates
+    from poputka.domain.tariffs import Tariff
+
+    router, bot, _ = vk
+    router.dialogs[2] = Dialog(
+        "order",
+        step=3,
+        data={
+            "pickup": {"address": "Первая, 1", "coordinates": Coordinates(55.7, 37.6)},
+            "destination": {"address": "Вторая, 2", "coordinates": Coordinates(55.71, 37.61)},
+            "phone": "+79990000002",
+        },
+    )
+    await router.dialog(harness.passenger, "Нет", None, "range-create")
+    order = (await harness.orders.list_orders(harness.passenger))[0]
+    prices = estimates(order, Tariff())
+    assert prices is not None
+    range_line = f"Расчетная стоимость: {amount(prices[0])} - {amount(prices[1])} ₽"
+    assert bot.send_message.await_count == 1
+    creation = bot.send_message.await_args.args[1]
+    assert "Статус: ОЖИДАЕТ ОТВЕТА ВОДИТЕЛЯ" in creation
+    assert "Время подачи уточняется." in creation
+    assert "Подача:" not in creation
+    assert bot.send_message.await_args.kwargs["keyboard"].buttons
+    assert range_line + "\n\nЖдем ответа от водителя." in creation
+    await router.outbox.dispatch()
+    delivery = bot.send_message.await_args
+    assert delivery.args[0] == 1
+    assert delivery.args[1].startswith("🚕 Новый заказ")
+    assert range_line + "\n\nПредложите пассажиру стоимость поездки." in delivery.args[1]
+    buttons = [
+        button
+        for row in delivery.kwargs["keyboard"].buttons
+        for button in row
+        if isinstance(button, CallbackButton)
+    ]
+    assert [button.label for button in buttons[:3]] == [
+        f"Предложить {amount(prices[0])} ₽",
+        f"Предложить {amount(prices[1])} ₽",
+        "Предложить другую сумму",
+    ]
+    assert [button.color for button in buttons[:3]] == [
+        ButtonColor.POSITIVE,
+        ButtonColor.POSITIVE,
+        ButtonColor.SECONDARY,
+    ]
+    await router.command(harness.owner, f"/estimate {order.id} {price_index}", "quick-offer")
+    assert router.dialogs[1].kind == "approach"
+    assert "По умолчанию: 10 минут." in bot.send_message.await_args.args[1]
+    await router.dialog(harness.owner, "Пропустить", None, "offer-approach")
+    assert router.dialogs[1].kind == "duration"
+    assert "По маршруту рассчитано:" in bot.send_message.await_args.args[1]
+    assert "Средняя скорость: 40 км/ч." in bot.send_message.await_args.args[1]
+    assert (await harness.orders.get(harness.owner, order.id)).proposed_price is None
+    await router.dialog(harness.owner, "Пропустить", None, "offer-duration")
+    offered = await harness.orders.get(harness.passenger, order.id)
+    assert offered.approach_minutes == 10
+    assert offered.busy_start < offered.planned_start < offered.planned_end
+    assert offered.proposed_price == prices[price_index]
+    assert offered.agreed_price is None
+    await harness.orders.accept(harness.passenger, order.id, offered.offer_version, "agree-price")
+    assert (await harness.orders.get(harness.passenger, order.id)).agreed_price == prices[
+        price_index
+    ]
+
+
+async def test_quick_offer_rejects_missing_coordinates_and_passenger(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    router, _, _ = vk
+    order = await harness.create()
+    with pytest.raises(ValueError, match="Расчетная стоимость недоступна"):
+        await router.command(harness.owner, f"/estimate {order.id} 0", "missing-geo")
+    with pytest.raises(ValueError, match="только владельцу"):
+        await router.command(harness.passenger, f"/estimate {order.id} 0", "passenger-quick")
+    assert (await harness.orders.get(harness.owner, order.id)).proposed_price is None
+
+
+@pytest.mark.parametrize("actor_name", ["owner", "passenger"])
+async def test_start_opens_menu_without_activation_greeting(
+    vk: tuple[Router, Mock, Context], harness: Harness, actor_name: str
+) -> None:
+    router, bot, _ = vk
+    await router.command(getattr(harness, actor_name), "/begin", "start-menu")
+    assert bot.send_message.await_count == 1
+    message = bot.send_message.await_args
+    assert message.args[1] == "Выберите команду."
+    assert message.kwargs["keyboard"].buttons
+
+
+async def test_speed_setting_dialog_changes_duration_default_without_readiness_reset(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    from poputka.application.order_service import NewOrder
+
+    router, bot, _ = vk
+    await router.command(harness.owner, "/settings", "settings")
+    assert any(
+        button.label == "Скорость"
+        for row in bot.send_message.await_args.kwargs["keyboard"].buttons
+        for button in row
+    )
+    await router.command(harness.owner, "/speed", "speed-prompt")
+    assert "Текущее значение: 40 км/ч" in bot.send_message.await_args.args[1]
+    await router.dialog(harness.owner, "20", None, "set-speed")
+    assert any(
+        call.args[1] == "Средняя скорость сохранена: 20 км/ч."
+        for call in bot.send_message.await_args_list
+    )
+    assert (await harness.settings.ready())["average_speed_kmh"] == 20
+    order = await harness.orders.create(
+        harness.passenger,
+        NewOrder(
+            "А",
+            "Б",
+            "+79990000002",
+            pickup=Coordinates(55.7, 37.6),
+            destination=Coordinates(55.71, 37.61),
+        ),
+        "speed-order",
+    )
+    await router.begin_duration(harness.owner, {"order_id": order.id, "action": "offer"})
+    slower = router.dialogs[1].data["default"]
+    await harness.settings.update(harness.owner, "average_speed_kmh", {"value": 40}, "faster")
+    await router.begin_duration(harness.owner, {"order_id": order.id, "action": "offer"})
+    assert slower > router.dialogs[1].data["default"]
+
+
+@pytest.mark.parametrize("minutes", ["0", "25", "Пропустить"])
+async def test_approach_duration_back_and_manual_override(
+    vk: tuple[Router, Mock, Context], harness: Harness, minutes: str
+) -> None:
+    router, bot, _ = vk
+    order = await harness.create()
+    await router.begin_duration(harness.owner, {"order_id": order.id, "action": "offer"})
+    await router.dialog(harness.owner, minutes, None, "approach")
+    assert router.dialogs[1].kind == "duration"
+    assert "По умолчанию: 30 минут." in bot.send_message.await_args.args[1]
+    await router.command(harness.owner, "/back", "back-approach")
+    assert router.dialogs[1].kind == "approach"
+    expected = 10 if minutes == "Пропустить" else int(minutes)
+    assert router.dialogs[1].data["approach_default"] == expected
+    await router.dialog(harness.owner, "Пропустить", None, "approach-again")
+    assert router.dialogs[1].data["approach_minutes"] == expected
+
+
+async def test_preorder_keeps_scheduled_time_and_skips_approach_question(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    from datetime import timedelta
+
+    from poputka.domain.orders import utcnow
+
+    router, _, _ = vk
+    start = utcnow() + timedelta(days=1)
+    order = await harness.create(start)
+    await router.begin_duration(
+        harness.owner,
+        {
+            "order_id": order.id,
+            "action": "offer",
+            "price": 30000,
+            "reason": "",
+        },
+    )
+    assert router.dialogs[1].kind == "duration"
+    await router.dialog(harness.owner, "45", None, "preorder-duration")
+    saved = await harness.orders.get(harness.owner, order.id)
+    assert saved.slot_minutes == 45
+    assert saved.planned_start == start
+    assert saved.approach_minutes is None
+
+
+async def test_owner_accepts_passenger_offer_after_approach_and_duration(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    router, _, _ = vk
+    order = await harness.create()
+    await harness.orders.propose(harness.passenger, order.id, 30000, "", "passenger-offer")
+    await router.command(harness.owner, f"/accept {order.id} 1", "owner-accept")
+    assert router.dialogs[1].kind == "approach"
+    await router.dialog(harness.owner, "12", None, "owner-approach")
+    await router.dialog(harness.owner, "35", None, "owner-duration")
+    saved = await harness.orders.get(harness.owner, order.id)
+    assert saved.state == State.ACCEPTED
+    assert saved.approach_minutes == 12
+    assert saved.slot_minutes == 35
+
+
+def test_address_prompts_do_not_name_vk() -> None:
+    from poputka.adapters.vk.passenger import PROMPTS
+
+    assert all("геопозицию." in prompt and "ВК" not in prompt for prompt in PROMPTS[:2])
+
+
+async def test_settings_storage_navigation_uses_standard_message(
+    vk: tuple[Router, Mock, Context], harness: Harness
+) -> None:
+    router, bot, _ = vk
+    for command in ("/settings", "/settings storage", "/settings", "/menu"):
+        await router.command(harness.owner, command, command)
+        assert bot.send_message.await_args.args[1] == "Выберите команду."
+    with pytest.raises(ValueError, match="только владельцу"):
+        await router.command(harness.passenger, "/settings storage", "passenger-settings")
+
+
+@pytest.mark.parametrize("owner", [True, False])
+async def test_tariffs_show_route_factor_only_to_driver(
+    vk: tuple[Router, Mock, Context], harness: Harness, owner: bool
+) -> None:
+    router, bot, _ = vk
+    await router.command(harness.owner if owner else harness.passenger, "/tariffs", "tariffs")
+    text = bot.send_message.await_args.args[1]
+    assert "Подача:" in text
+    assert "Километр:" in text
+    assert "Итоговая цена согласовывается обеими сторонами." in text
+    assert ("Коэффициент: 1.3." in text) == owner

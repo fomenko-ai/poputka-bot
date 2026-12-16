@@ -48,6 +48,7 @@ CREATE TABLE orders (
 	created_at DATETIME NOT NULL, 
 	planned_start DATETIME NOT NULL, 
 	planned_end DATETIME NOT NULL, 
+	approach_minutes INTEGER,
 	slot_minutes INTEGER NOT NULL, 
 	preorder BOOLEAN NOT NULL, 
 	pickup_lat DOUBLE, 

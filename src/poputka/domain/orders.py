@@ -93,6 +93,11 @@ class Order:
     closed_at: datetime | None = None
     carrier_snapshot: str = "{}"
     legal_hold: bool = False
+    approach_minutes: int | None = None
+
+    @property
+    def busy_start(self) -> datetime:
+        return self.planned_start - timedelta(minutes=self.approach_minutes or 0)
 
     @property
     def pickup(self) -> Coordinates | None:
@@ -183,4 +188,4 @@ class Order:
 
 
 def overlaps(a: Order, b: Order) -> bool:
-    return a.planned_start < b.planned_end and b.planned_start < a.planned_end
+    return a.busy_start < b.planned_end and b.busy_start < a.planned_end

@@ -70,7 +70,6 @@ class Settings(BaseSettings):
     enabled_adapters: str = "vk"
     database_url: str = "sqlite+aiosqlite:////data/poputka.db"
     log_level: str = "INFO"
-    pricing_mode: str = "manual"
     backup_hours: int = Field(default=24, ge=1, le=168)
     backup_keep_days: int = Field(default=7, ge=1, le=30)
     offer_minutes: int = Field(default=15, ge=1, le=1440)
@@ -102,13 +101,6 @@ class Settings(BaseSettings):
     def only_ru(cls, value: str) -> str:
         if value != "ru":
             raise ValueError("В MVP поддерживается русский язык")
-        return value
-
-    @field_validator("pricing_mode")
-    @classmethod
-    def pricing(cls, value: str) -> str:
-        if value not in {"manual", "estimate"}:
-            raise ValueError("PRICING_MODE: manual или estimate")
         return value
 
     @field_validator("log_level")

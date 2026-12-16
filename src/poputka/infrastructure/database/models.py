@@ -59,6 +59,7 @@ class OrderRow(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     planned_start: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
     planned_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    approach_minutes: Mapped[int | None]
     slot_minutes: Mapped[int]
     preorder: Mapped[bool]
     pickup_lat: Mapped[float | None]

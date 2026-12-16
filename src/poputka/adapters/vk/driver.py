@@ -1,4 +1,4 @@
-from poputka.application.order_text import local_time, order_number, route
+from poputka.application.order_text import arrival_text, order_number, route
 from poputka.application.pricing_service import money
 from poputka.domain.geo import haversine
 from poputka.domain.orders import Order, status_label
@@ -13,7 +13,7 @@ def describe(order: Order, timezone: str, owner: bool) -> str:
     text = (
         f"Заказ {order_number(order.id)}\n\nСтатус: {status_label(order.state)}\n\n"
         f"{route(order)}\n\n"
-        f"Подача: {local_time(order.planned_start, timezone)}\n\n{distance}\n\n"
+        f"{arrival_text(order, timezone)}\n\n{distance}\n\n"
         f"Согласованная цена: {money(order.agreed_price)}"
     )
     if order.proposed_price is not None:

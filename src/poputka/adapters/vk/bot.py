@@ -2,7 +2,10 @@ from python_vk_bot import Bot
 
 from poputka.adapters.vk.keyboards import actions, inline
 from poputka.application.order_service import OrderService
+from poputka.application.pricing_service import estimates
+from poputka.application.settings_service import current_tariff
 from poputka.domain.orders import State
+from poputka.domain.tariffs import Tariff
 from poputka.domain.users import Actor, Role
 
 
@@ -21,12 +24,14 @@ class VKNotification:
                 actor = Actor(user_id, platform_id, Role.OWNER if owner else Role.PASSENGER, True)
                 order = await work.get_order(order_id)
                 order.authorize(actor)
+                profile = await work.setting("profile", {})
+                prices = estimates(order, Tariff(**current_tariff(profile))) if profile else None
                 has_review = (
                     not owner
                     and order.state == State.COMPLETED
                     and await work.has_review(user_id, order.id)
                 )
-            keyboard = actions(order, owner, user_id, has_review=has_review)
+            keyboard = actions(order, owner, user_id, has_review=has_review, prices=prices)
         await self.bot.send_message(
             platform_id,
             text,

@@ -2,11 +2,13 @@ from urllib.parse import urlencode
 
 from python_vk_bot.models import ButtonColor, CallbackButton, Keyboard, OpenLinkButton, TextButton
 
+from poputka.application.pricing_service import amount
 from poputka.domain.documents import DocumentLinks
 from poputka.domain.orders import CLOSED, Order, State
 
 POSITIVE_ACTIONS = {
     "/accept",
+    "/estimate",
     "/enroute",
     "/arrived",
     "/start",
@@ -103,7 +105,12 @@ def menu(owner: bool, documents: DocumentLinks | None = None) -> Keyboard:
 
 
 def actions(
-    order: Order, owner: bool, actor_id: str, page: int = 0, has_review: bool = False
+    order: Order,
+    owner: bool,
+    actor_id: str,
+    page: int = 0,
+    has_review: bool = False,
+    prices: tuple[int, int] | None = None,
 ) -> Keyboard:
     pairs: list[tuple[str, str]] = []
     if order.state not in CLOSED:
@@ -111,6 +118,16 @@ def actions(
             ("Предложить цену", f"/price {order.id}"),
             ("Отменить заказ", f"/cancel {order.id}"),
         ]
+        if owner and order.state in {State.PENDING, State.NEGOTIATING}:
+            pairs[0] = (
+                "Предложить другую сумму" if prices else "Предложить сумму",
+                f"/price {order.id}",
+            )
+            if prices is not None:
+                pairs = [
+                    (f"Предложить {amount(price)} ₽", f"/estimate {order.id} {index}")
+                    for index, price in enumerate(prices)
+                ] + pairs
         if order.proposed_price is not None and order.proposed_by != actor_id:
             pairs = [
                 ("Принять цену", f"/accept {order.id} {order.offer_version}"),
@@ -173,20 +190,28 @@ MAIN_ACTIONS = {
 }
 
 SETTINGS_ACTIONS = [
-    ("Мои персональные данные", "/privacy"),
-    ("Подтвердить готовность", "/activate"),
-    ("Сведения перевозчика", "/fields carrier"),
+    ("Перевозчик", "/fields carrier"),
     ("Автомобиль", "/fields vehicle"),
-    ("Тарифы", "/fields tariff"),
     ("Зона", "/fields area"),
-    ("Длительность по умолчанию", "/slot"),
+    ("Тарифы", "/fields tariff"),
+    ("Длительность", "/slot"),
+    ("Скорость", "/speed"),
+    ("Хранение заказов", "/settings storage"),
+    ("Персональные данные", "/privacy"),
+    ("Подтвердить готовность", "/activate"),
+    ("Назад", "/menu"),
+]
+
+STORAGE_ACTIONS = [
     ("Резервная копия", "/backup"),
     ("Ошибки доставки", "/delivery"),
-    ("Срок хранения заказов", "/retention"),
-    ("Продлить хранение заказа", "/select hold"),
-    ("Вернуть обычный срок хранения", "/select unhold"),
+    ("Срок хранения", "/retention"),
+    ("Продлить хранение", "/select hold"),
+    ("Вернуть обычный срок", "/select unhold"),
     ("Юридическое исправление", "/select correction"),
+    ("Назад", "/settings"),
 ]
+
 
 PRIVACY_ACTIONS = [
     ("Изменить телефон", "/change_phone"),
@@ -228,3 +253,11 @@ def controls(cancel: bool = True) -> Keyboard:
     if cancel:
         buttons.append(TextButton(label="Отмена", payload={"command": "/menu"}))
     return Keyboard(buttons=[buttons])
+
+
+def settings_menu(storage: bool = False) -> Keyboard:
+    pairs = STORAGE_ACTIONS if storage else SETTINGS_ACTIONS
+    keyboard = Keyboard(buttons=[]) if storage else text_menu(pairs[:6])
+    for pair in pairs if storage else pairs[6:]:
+        keyboard.buttons.extend(text_menu([pair]).buttons)
+    return keyboard

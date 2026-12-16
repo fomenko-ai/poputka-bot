@@ -1,6 +1,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from poputka.application.pricing_service import estimate_text
 from poputka.domain.orders import Order
 
 # Short UI labels for Russian time zones; ZoneInfo handles time conversion.
@@ -52,11 +53,18 @@ def route(order: Order) -> str:
     return f"📍 Откуда: {order.pickup_address}\n\n🏁 Куда: {order.destination_address}"
 
 
+def arrival_text(order: Order, timezone: str) -> str:
+    if not order.preorder and order.approach_minutes is None and order.agreed_price is None:
+        return "Время подачи уточняется."
+    return f"Подача: {local_time(order.planned_start, timezone)}"
+
+
 def conflict_text(order: Order, conflicts: list[Order], timezone: str) -> str:
     def description(item: Order, heading: str) -> str:
         return (
             f"{heading} {order_number(item.id)}\n\n{route(item)}\n\n"
-            f"Подача: {local_time(item.planned_start, timezone)}\n\n"
+            f"{arrival_text(item, timezone)}\n\n"
+            f"Занятость с: {local_time(item.busy_start, timezone)}\n\n"
             f"Предполагаемая длительность: {item.slot_minutes} мин. — "
             f"до {local_time(item.planned_end, timezone)}"
         )
@@ -66,7 +74,7 @@ def conflict_text(order: Order, conflicts: list[Order], timezone: str) -> str:
         description(order, "Новый заказ"),
     ]
     for other in conflicts:
-        start = max(order.planned_start, other.planned_start)
+        start = max(order.busy_start, other.busy_start)
         end = min(order.planned_end, other.planned_end)
         minutes = (end - start).total_seconds() / 60
         parts.extend(
@@ -98,4 +106,23 @@ def corrections_text(events: list[dict], timezone: str) -> str:
             f"{data['value']}\n\nОснование: {data['reason']}\n\n"
             f"Дата исправления: {local_time(datetime.fromisoformat(event['at']), timezone)}"
         )
+    return "\n\n".join(parts)
+
+
+def creation_body(order: Order, timezone: str, prices: tuple[int, int] | None, owner: bool) -> str:
+    parts = [route(order), arrival_text(order, timezone)]
+    if owner:
+        parts.extend(
+            [
+                f"Требования: {order.requirements}",
+                f"Телефон: {order.passenger_phone}",
+                f"Предполагаемая длительность: {order.slot_minutes} мин.",
+            ]
+        )
+    parts.extend(
+        [
+            estimate_text(prices),
+            "Предложите пассажиру стоимость поездки." if owner else "Ждем ответа от водителя.",
+        ]
+    )
     return "\n\n".join(parts)

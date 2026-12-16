@@ -401,3 +401,46 @@ async def test_corrections_preserve_original_order_and_are_authorized(harness: H
     }
     with pytest.raises(ValueError, match="недоступен"):
         await h.orders.corrections(h.stranger, order.id)
+
+
+async def test_approach_interval_is_checked_and_persisted_with_offer(harness: Harness) -> None:
+    from poputka.domain.orders import overlaps
+
+    h = harness
+    now = utcnow()
+    other = await h.accept(await h.create(now + timedelta(minutes=1)), slot=4)
+    order = await h.create()
+    arrival = now + timedelta(minutes=10)
+    candidate, conflicts = await h.orders.duration_conflicts(h.owner, order.id, 30, 10, arrival)
+    assert [item.id for item in conflicts] == [other.id]
+    assert candidate.busy_start == now
+    assert not overlaps(replace(candidate, approach_minutes=0), other)
+    assert not overlaps(candidate, replace(other, planned_start=candidate.planned_end))
+    await h.orders.propose(h.owner, order.id, 30000, "", "approach-offer", 30, 10, arrival)
+    saved = await h.orders.get(h.passenger, order.id)
+    assert saved.approach_minutes == 10
+    assert saved.planned_start == arrival
+    assert saved.planned_end == now + timedelta(minutes=40)
+    await h.orders.accept(h.passenger, order.id, saved.offer_version, "approach-agreed")
+    agreed = await h.orders.get(h.owner, order.id)
+    assert agreed.busy_start == now
+    assert agreed.planned_end == now + timedelta(minutes=40)
+
+
+@pytest.mark.parametrize("speed", [0, -1, 201, 40.5, True])
+async def test_average_speed_rejects_invalid_values(harness: Harness, speed: object) -> None:
+    with pytest.raises(ValueError, match="Средняя скорость"):
+        await harness.settings.update(harness.owner, "average_speed_kmh", {"value": speed}, "speed")
+    assert (await harness.settings.ready())["average_speed_kmh"] == 40
+
+
+@pytest.mark.parametrize("minutes", [-1, 1441])
+async def test_invalid_approach_does_not_change_order(harness: Harness, minutes: int) -> None:
+    order = await harness.create()
+    with pytest.raises(ValueError, match="Время до точки старта"):
+        await harness.orders.propose(
+            harness.owner, order.id, 30000, "", "invalid-approach", 30, minutes
+        )
+    saved = await harness.orders.get(harness.owner, order.id)
+    assert saved.approach_minutes is None
+    assert saved.proposed_price is None
