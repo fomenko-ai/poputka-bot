@@ -57,4 +57,4 @@
 - [Архитектура](../ARCHITECTURE.md).
 - [Работа с данными](../COMPLIANCE.md).
 - [Установка и сценарий](../INSTALLATION.md).
-- [Шаблон политики](../templates/privacy-policy.md).
+- [Шаблон политики](../templates/public/privacy-policy.md).

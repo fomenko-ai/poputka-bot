@@ -57,4 +57,4 @@ UPDATE/DELETE и новая схема хранения не вводятся.
 - [Архитектура](../ARCHITECTURE.md).
 - [Работа с данными](../COMPLIANCE.md).
 - [Установка и сценарий отзывов](../INSTALLATION.md).
-- [Шаблон согласия](../templates/review-consent.md).
+- [Шаблон согласия](../templates/public/review-consent.md).
